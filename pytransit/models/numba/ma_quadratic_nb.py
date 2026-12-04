@@ -424,13 +424,16 @@ def supersampling_steps(nsamples: ndarray, exptimes: ndarray) -> ndarray:
 
 
 @njit(cache=False)
-def bounding_box_padding(nsamples: ndarray, exptimes: ndarray) -> float:
-    """How far outside the transit an exposure can be centred and still reach into it [d]."""
+def bounding_box_padding(nsamples: ndarray, exptimes: ndarray, margin: float = BBOX_MARGIN) -> float:
+    """How far outside the transit an exposure can be centred and still reach into it [d].
+
+    Half the longest supersampled exposure plus `margin`.
+    """
     pad = 0.0
     for ilc in range(nsamples.size):
         if nsamples[ilc] > 1:
             pad = max(pad, 0.5 * exptimes[ilc])
-    return BBOX_MARGIN + pad
+    return margin + pad
 
 
 @njit(cache=False)

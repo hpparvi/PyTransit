@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- `GeneralModel` uses the same orbit calculation as the other models: errors for eccentric orbits drop from up to
+  a few hundred ppm to below 1 ppm, and out-of-transit points are much faster to evaluate.
+
+### Fixed
+
+- `GeneralModel` returning NaN on the far side of the orbit and a transit at secondary eclipse, clipping
+  supersampled exposures, and giving finite flux for a NaN `t0`, `p`, `e`, or `w`.
+- `UniformModel`, `EclipseModel`, and `QPower2Model` supersampled transits clipped for exposures longer than
+  0.05 d, and for a passband with a larger radius ratio than the first one.
+
 ## [2.13.0] - 2026-11-26
 
 ### Added

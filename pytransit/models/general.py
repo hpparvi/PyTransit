@@ -30,7 +30,6 @@ from typing import Union, Optional, List
 
 from numpy import ndarray, array, squeeze, atleast_2d, atleast_1d, zeros, asarray
 
-from ..orbits.orbits_py import ta_ip_calculate_table
 from .numba.general_nb import init_arrays, general_model_s, general_model_v, general_model_pv
 
 from ._deprecation import deprecated_evaluation_method
@@ -95,10 +94,6 @@ class GeneralModel(TransitModel):
         self.mode = mode
         self._anm, self._avl, self._ajd, self._aje = init_arrays(npol, nldc)
 
-        # Interpolation tables for the true anomaly. The model computes the projected
-        # star-planet distance with `z_ip_s`, which needs them.
-        self._tae, self._es, self._ms = ta_ip_calculate_table()
-
 
     def evaluate(self, k: Union[float, ndarray], ldc: Union[ndarray, List], t0: Union[float, ndarray], p: Union[float, ndarray],
                  a: Union[float, ndarray], i: Union[float, ndarray], e: Optional[Union[float, ndarray]] = None,
@@ -156,7 +151,6 @@ class GeneralModel(TransitModel):
             flux = general_model_v(self.time, k, t0, p, a, i, e, w, ldc, self.mode,
                                    self.lcids, self.pbids, self.nsamples, self.exptimes,
                                    self.npb, self.npol, self.nldc,
-                                   self._es, self._ms, self._tae,
                                    self._anm, self._avl, self._ajd, self._aje)
         return squeeze(flux)
 
@@ -213,7 +207,6 @@ class GeneralModel(TransitModel):
         flux = general_model_s(self.time, k, t0, p, a, i, e, w, ldc, self.mode,
                                self.lcids, self.pbids, self.nsamples, self.exptimes,
                                self.npb, self.npol, self.nldc,
-                               self._es, self._ms, self._tae,
                                self._anm, self._avl, self._ajd, self._aje)
         return squeeze(flux)
 
@@ -251,7 +244,6 @@ class GeneralModel(TransitModel):
         flux = general_model_pv(self.time, pvp, ldc, self.mode,
                                self.lcids, self.pbids, self.nsamples, self.exptimes,
                                self.npb, self.npol, self.nldc,
-                               self._es, self._ms, self._tae,
                                self._anm, self._avl, self._ajd, self._aje)
         return squeeze(flux)
 

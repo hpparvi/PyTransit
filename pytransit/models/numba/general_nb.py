@@ -14,9 +14,14 @@
 #  You should have received a copy of the GNU General Public License
 #  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 from numba import njit, prange
-from numpy import any, all, sum, ndarray, zeros, array, exp, log, atleast_2d, ones, arange, atleast_1d, isnan, inf, unique
+from numpy import any, all, sum, ndarray, zeros, array, exp, log, atleast_2d, ones, arange, atleast_1d, isnan, inf, unique, empty, floor
 
-from ...orbits.orbits_py import z_ip_s, z_ip_v
+from meepmeep.backends.numba.point2d import solve2d, sep_c, bounding_box
+
+from .ma_quadratic_nb import bounding_box_padding, largest_radius_ratio
+
+#: Margin added to both sides of the transit bounding box [d], on top of half the longest exposure.
+WINDOW_MARGIN = 0.025
 
 
 MODE_NORMAL = 0
@@ -218,7 +223,7 @@ def general_model_vz(z: ndarray, k: float, u, npol, nldc, npb, anm, avl, ajd, aj
     b = k / (1.0 + k)
     c = z / (1.0 + k)
 
-    zmask = c <= 1.0
+    zmask = (c <= 1.0) & (z >= 0.0)   # A negative distance marks an unocculted source
     nz = zmask.sum()
 
     a = zeros((nz, nldc + 1))
@@ -249,7 +254,7 @@ def general_model_z(z, k, u, npol, nldc, npb, anm, avl, ajd, aje):
     b = k / (1.0 + k)
     c = z / (1.0 + k)
 
-    if c > 1.0:
+    if c > 1.0 or not (z >= 0.0):
         return ones(npb)
     else:
         a = zeros(nldc + 1)
@@ -277,10 +282,39 @@ def general_model_pz(z, k, u, npol, nldc, npb, anm, avl, ajd, aje):
     return flux
 
 
+@njit
+def transit_separations(t: ndarray, t0: float, p: float, c: ndarray, bt1: float, bt4: float) -> ndarray:
+    """Projected planet-star separations for an array of times.
+
+    The orbit `c` is an expansion around the transit centre (`solve2d`), valid only close to the
+    transit, so the separation is calculated inside the transit window ``[bt1, bt4]`` and set to
+    infinity everywhere else in the orbit.
+    """
+    z = empty(t.size)
+    inv_p = 1.0 / p
+    for j in range(t.size):
+        tc = t[j] - t0
+        tc -= floor(tc * inv_p + 0.5) * p
+        if bt1 <= tc <= bt4:
+            z[j] = sep_c(tc, c)
+        else:
+            z[j] = inf
+    return z
+
+
+@njit
+def invalid_parameters(k: ndarray, t0: float, p: float, a: float, i: float, e: float, w: float) -> bool:
+    """True if any of the parameters is NaN."""
+    for j in range(k.size):
+        if isnan(k[j]):
+            return True
+    return isnan(t0) or isnan(p) or isnan(a) or isnan(i) or isnan(e) or isnan(w)
+
+
 @njit(parallel=True, fastmath=True)
 def general_model_v(t: ndarray, k: ndarray, t0: ndarray, p: ndarray, a: ndarray, i: ndarray, e: ndarray, w: ndarray, ldc: ndarray,
                     mode: int, lcids: ndarray, pbids: ndarray, nsamples: ndarray, exptimes: ndarray,
-                    npb: int, npol: int, nldc: int, es: ndarray, ms: ndarray, tae: ndarray,
+                    npb: int, npol: int, nldc: int,
                     anm: ndarray, avl: ndarray, ajd: ndarray, aje: ndarray):
 
     k = atleast_2d(k)
@@ -304,13 +338,19 @@ def general_model_v(t: ndarray, k: ndarray, t0: ndarray, p: ndarray, a: ndarray,
 
     ulcs = unique(lcids)
     nlcs = ulcs.size
+    pad = bounding_box_padding(nsamples, exptimes, WINDOW_MARGIN)
     for ipv in prange(npv):
 
         fpv = zeros((flux.shape[1], flux.shape[2]))
 
-        if isnan(a[ipv]) or isnan(i[ipv]):
+        if invalid_parameters(k[ipv], t0[ipv], p[ipv], a[ipv], i[ipv], e[ipv], w[ipv]):
             flux[ipv, :, :] = inf
             continue
+
+        c = solve2d(0.0, p[ipv], a[ipv], i[ipv], e[ipv], w[ipv])
+        bt1, bt4 = bounding_box(largest_radius_ratio(k[ipv]), c)
+        bt1 -= pad
+        bt4 += pad
 
         for ilc in range(nlcs):
             ipb = pbids[ilc]
@@ -330,7 +370,7 @@ def general_model_v(t: ndarray, k: ndarray, t0: ndarray, p: ndarray, a: ndarray,
             tlc = t[msk]
             for isample in range(1, nsamples[ilc] + 1):
                 time_offset = exptimes[ilc] * ((isample - 0.5) / nsamples[ilc] - 0.5)
-                z = z_ip_v(tlc + time_offset, t0[ipv], p[ipv], a[ipv], i[ipv], e[ipv], w[ipv], es, ms, tae)
+                z = transit_separations(tlc + time_offset, t0[ipv], p[ipv], c, bt1, bt4)
                 fpv[:, msk] += general_model_vz(z, _k, lldc, npol, nldc, npc, anm, avl, ajd, aje)
             fpv[:, msk] /= nsamples[ilc]
         flux[ipv, :, :] = fpv
@@ -342,7 +382,7 @@ def general_model_v(t: ndarray, k: ndarray, t0: ndarray, p: ndarray, a: ndarray,
 @njit(parallel=True, fastmath=False)
 def general_model_s(t: ndarray, k: ndarray, t0: float, p: float, a: float, i: float, e: float, w: float, ldc: ndarray,
                     mode: int, lcids: ndarray, pbids: ndarray, nsamples: ndarray, exptimes: ndarray,
-                    npb: int, npol: int, nldc: int, es: ndarray, ms: ndarray, tae: ndarray,
+                    npb: int, npol: int, nldc: int,
                     anm: ndarray, avl: ndarray, ajd: ndarray, aje: ndarray):
     """
 
@@ -386,9 +426,6 @@ def general_model_s(t: ndarray, k: ndarray, t0: float, p: float, a: float, i: fl
         Number of polynomials
     nldc: int
         Number of limb darkening coefficients
-    es
-    ms
-    tae
     anm
     avl
     ajd
@@ -414,9 +451,15 @@ def general_model_s(t: ndarray, k: ndarray, t0: float, p: float, a: float, i: fl
     ulcs = unique(lcids)
     nlcs = ulcs.size
 
-    if any(isnan(k)) or isnan(a) or isnan(i):
+    if invalid_parameters(k, t0, p, a, i, e, w):
         flux[:, :] = inf
         return flux
+
+    c = solve2d(0.0, p, a, i, e, w)
+    bt1, bt4 = bounding_box(largest_radius_ratio(k), c)
+    pad = bounding_box_padding(nsamples, exptimes, WINDOW_MARGIN)
+    bt1 -= pad
+    bt4 += pad
 
     for ilc in prange(nlcs):
         ipb = pbids[ilc]
@@ -436,7 +479,7 @@ def general_model_s(t: ndarray, k: ndarray, t0: float, p: float, a: float, i: fl
         tlc = t[msk]
         for isample in range(1, nsamples[ilc] + 1):
             time_offset = exptimes[ilc] * ((isample - 0.5) / nsamples[ilc] - 0.5)
-            z = z_ip_v(tlc + time_offset, t0, p, a, i, e, w, es, ms, tae)
+            z = transit_separations(tlc + time_offset, t0, p, c, bt1, bt4)
             flux[:, msk] += general_model_vz(z, _k, lldc, npol, nldc, npc, anm, avl, ajd, aje)
         flux[:, msk] /= nsamples[ilc]
     return flux
@@ -444,24 +487,33 @@ def general_model_s(t: ndarray, k: ndarray, t0: float, p: float, a: float, i: fl
 @njit(parallel=True, fastmath=False)
 def general_model_pv(t: ndarray, pvp: ndarray, ldc: ndarray,
                     mode: int, lcids: ndarray, pbids: ndarray, nsamples: ndarray, exptimes: ndarray,
-                    npb: int, npol: int, nldc: int, es: ndarray, ms: ndarray, tae: ndarray,
+                    npb: int, npol: int, nldc: int,
                     anm: ndarray, avl: ndarray, ajd: ndarray, aje: ndarray):
 
     pvp = atleast_2d(pvp)
     nk = pvp.shape[1] - 6
     return general_model_v(t, pvp[:,:nk], t0=pvp[:,nk], p=pvp[:,nk+1], a=pvp[:,nk+2], i=pvp[:,nk+3], e=pvp[:,nk+4], w=pvp[:,nk+5],
                         ldc=ldc, mode=mode, lcids=lcids, pbids=pbids, nsamples=nsamples, exptimes=exptimes,
-                        npb=npb, npol=npol, nldc=nldc, es=es, ms=ms, tae=tae, anm=anm, avl=avl, ajd=ajd, aje=aje)
+                        npb=npb, npol=npol, nldc=nldc, anm=anm, avl=avl, ajd=ajd, aje=aje)
 
 
 @njit(parallel=True, fastmath=True)
-def general_model_s_slow(t, k, t0, p, a, i, e, w, ldc, lcids, pbids, nsamples, exptimes, npb, es, ms, tae,
+def general_model_s_slow(t, k, t0, p, a, i, e, w, ldc, lcids, pbids, nsamples, exptimes, npb,
                     npol, nldc, anm, avl, ajd, aje):
     ldc = atleast_1d(ldc)
     k = atleast_1d(k)
 
     npt = t.size
     flux = zeros(npt)
+    if invalid_parameters(k, t0, p, a, i, e, w):
+        flux[:] = inf
+        return flux
+
+    c = solve2d(0.0, p, a, i, e, w)
+    bt1, bt4 = bounding_box(largest_radius_ratio(k), c)
+    pad = bounding_box_padding(nsamples, exptimes, WINDOW_MARGIN)
+    bt1 -= pad
+    bt4 += pad
     for j in prange(npt):
         ilc = lcids[j]
         ipb = pbids[ilc]
@@ -471,15 +523,14 @@ def general_model_s_slow(t, k, t0, p, a, i, e, w, ldc, lcids, pbids, nsamples, e
         else:
             _k = k[ipb]
 
-        if isnan(_k) or isnan(a) or isnan(i):
-            flux[j] = inf
-        else:
-            for isample in range(1, nsamples[ilc] + 1):
-                time_offset = exptimes[ilc] * ((isample - 0.5) / nsamples[ilc] - 0.5)
-                z = z_ip_s(t[j] + time_offset, t0, p, a, i, e, w, es, ms, tae)
-                if z > 1.0 + _k:
-                    flux[j] += 1.
-                else:
-                    flux[j] += general_model_z(z, _k, ldc[nldc * ipb: nldc * (ipb + 1)], npol, nldc, npb, anm, avl, ajd, aje)[0]
-            flux[j] /= nsamples[ilc]
+        for isample in range(1, nsamples[ilc] + 1):
+            time_offset = exptimes[ilc] * ((isample - 0.5) / nsamples[ilc] - 0.5)
+            tc = t[j] + time_offset - t0
+            tc -= floor(tc / p + 0.5) * p
+            z = sep_c(tc, c) if bt1 <= tc <= bt4 else inf
+            if z > 1.0 + _k:
+                flux[j] += 1.
+            else:
+                flux[j] += general_model_z(z, _k, ldc[nldc * ipb: nldc * (ipb + 1)], npol, nldc, npb, anm, avl, ajd, aje)[0]
+        flux[j] /= nsamples[ilc]
     return flux

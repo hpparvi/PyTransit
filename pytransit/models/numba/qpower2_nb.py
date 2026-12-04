@@ -52,6 +52,11 @@ from numba import njit, prange
 
 from meepmeep.backends.numba.point2d import solve2d, sep_c, bounding_box
 
+from .ma_quadratic_nb import bounding_box_padding, largest_radius_ratio
+
+#: Margin added to both sides of the transit bounding box [d], on top of half the longest exposure.
+WINDOW_MARGIN = 0.025
+
 
 @njit(fastmath=True)
 def q1n(z, p, c, alpha, g, I_0):
@@ -110,11 +115,12 @@ def qpower2_model_v(t, k, ldc, t0, p, a, i, e, w, lcids, pbids, nsamples, exptim
     npv = k.shape[0]
     npt = t.size
     flux = zeros((npv, npt))
+    pad = bounding_box_padding(nsamples, exptimes, WINDOW_MARGIN)
     for ipv in prange(npv):
         c = solve2d(0.0, p[ipv], a[ipv], i[ipv], e[ipv], w[ipv])
-        bt1, bt4 = bounding_box(k[ipv, 0], c)
-        bt1 -= 0.025
-        bt4 += 0.025
+        bt1, bt4 = bounding_box(largest_radius_ratio(k[ipv]), c)
+        bt1 -= pad
+        bt4 += pad
 
         for j in range(npt):
             epoch = floor((t[j] - t0[ipv] + 0.5 * p[ipv]) / p[ipv])
@@ -147,10 +153,11 @@ def qpower2_model_s(t, k, ldc, t0, p, a, i, e, w, lcids, pbids, nsamples, exptim
     ldc = atleast_1d(ldc)
     npt = t.size
 
+    pad = bounding_box_padding(nsamples, exptimes, WINDOW_MARGIN)
     c = solve2d(0.0, p, a, i, e, w)
-    bt1, bt4 = bounding_box(k[0], c)
-    bt1 -= 0.025
-    bt4 += 0.025
+    bt1, bt4 = bounding_box(largest_radius_ratio(k), c)
+    bt1 -= pad
+    bt4 += pad
 
     flux = zeros(npt)
     for j in range(npt):
