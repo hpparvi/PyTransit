@@ -61,7 +61,7 @@ class LDTkLDModel(LDModel):
         teffs = linspace(*c.teffl, self.sc.client.nteff)
         loggs = linspace(*c.loggl, self.sc.client.nlogg)
         zs = linspace(*c.zl, self.sc.client.nz)
-        teffg, loggg, zg = meshgrid(teffs, loggs, zs)
+        teffg, loggg, zg = meshgrid(teffs, loggs, zs, indexing='ij')
         self.teff0, self.dteff, self.nteff = teffs[0], teffs[1]-teffs[0], self.sc.client.nteff
         self.logg0, self.dlogg, self.nlogg = loggs[0], loggs[1]-loggs[0], self.sc.client.nlogg
         self.metal0, self.dmetal, self.nmetal = zs[0], zs[1]-zs[0], self.sc.client.nz

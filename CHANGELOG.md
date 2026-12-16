@@ -13,6 +13,8 @@
   supersampled exposures, and giving finite flux for a NaN `t0`, `p`, `e`, or `w`.
 - `UniformModel`, `EclipseModel`, and `QPower2Model` supersampled transits clipped for exposures longer than
   0.05 d, and for a passband with a larger radius ratio than the first one.
+- `LDTkLDModel` turning transits into brightenings (since 2.9.2), swapping `teff` and `logg` in the intensity
+  profile lookup (since 2.6), and reading invalid profiles at or above the upper edges of the stellar grid.
 
 ## [2.13.0] - 2026-11-26
 
