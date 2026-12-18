@@ -28,7 +28,7 @@ from ..limb_darkening import (ld_uniform, ldi_uniform, ld_linear, ldi_linear, ld
                               ld_quadratic_tri, ldi_quadratic_tri, ld_nonlinear, ldi_nonlinear, ld_general, ldi_general,
                               ld_square_root, ldi_square_root, ld_logarithmic, ldi_logarithmic,
                               ld_exponential, ldi_exponential, ld_power_2, ldi_power_2, ld_power_2_pm, ldi_power_2_pm,
-                              evaluate_ld, evaluate_ldi)
+                              evaluate_ld, evaluate_ldi, check_ld_function)
 from ..opencltransitmodel import OpenCLTransitModel, build_program
 from .._deprecation import deprecated_evaluation_method
 from numba import njit
@@ -187,9 +187,12 @@ class RoadRunnerModelCL(OpenCLTransitModel):
             self.ldmodel = ldmodel
             self.ldmmean = ldmodel._integrate
         elif callable(ldmodel):
+            check_ld_function(ldmodel)
             self.ldmodel = ldmodel
             self.ldmmean = None
         elif isinstance(ldmodel, tuple) and callable(ldmodel[0]) and callable(ldmodel[1]):
+            check_ld_function(ldmodel[0])
+            check_ld_function(ldmodel[1], 'limb darkening disk integral function')
             self.ldmodel = ldmodel[0]
             self.ldmmean = ldmodel[1]
         else:

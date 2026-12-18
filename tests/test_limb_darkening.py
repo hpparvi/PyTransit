@@ -420,3 +420,45 @@ class TestRoadRunnerIntegration:
         f_numeric = tm_numeric.evaluate(0.1, pv, 0.0, 2.0, 5.0, 0.5 * np.pi)
 
         assert_allclose(f_analytic, f_numeric, rtol=1e-6)
+
+
+class TestCustomLimbDarkeningValidation:
+    """A custom limb darkening function must be Numba-compiled (issue #160)."""
+
+    @staticmethod
+    def plain(mu, pv):
+        return 1.0 - pv[0] * (1.0 - mu)
+
+    def test_compiled_functions_are_accepted(self):
+        from numba import njit
+        from pytransit import RoadRunnerModel, TSModel, OblatePlanetModel
+        ld, ldi = njit(self.plain), njit(lambda pv: 3.0)
+        for model in RoadRunnerModel, TSModel, OblatePlanetModel:
+            model(ld)
+            model((ld, ldi))
+
+    def test_plain_function_is_rejected(self):
+        from numba import njit
+        from pytransit import RoadRunnerModel, TSModel, OblatePlanetModel
+        for model in RoadRunnerModel, TSModel, OblatePlanetModel:
+            with pytest.raises(TypeError, match='@njit'):
+                model(self.plain)
+            with pytest.raises(TypeError, match='@njit'):
+                model((njit(self.plain), lambda pv: 3.0))
+            with pytest.raises(TypeError, match='@njit'):
+                model((self.plain, njit(lambda pv: 3.0)))
+
+    def test_object_not_derived_from_ldmodel_is_rejected(self):
+        from pytransit import RoadRunnerModel
+
+        class LDModel:
+            def __call__(self, mu, x):
+                return None, None
+
+        class Quadratic(LDModel):
+            pass
+
+        with pytest.raises(TypeError, match='pytransit.models.ldmodel.LDModel'):
+            RoadRunnerModel(Quadratic())
+        with pytest.raises(TypeError, match='pytransit.models.ldmodel.LDModel'):
+            RoadRunnerModel(Quadratic)

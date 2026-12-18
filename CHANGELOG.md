@@ -4,6 +4,8 @@
 
 ### Changed
 
+- `RoadRunnerModel`, `TSModel`, `OblatePlanetModel`, and `RoadRunnerModelCL` raise a `TypeError` at creation for a
+  custom limb darkening function that is not Numba-compiled, instead of a Numba typing error at evaluation.
 - `GeneralModel` uses the same orbit calculation as the other models: errors for eccentric orbits drop from up to
   a few hundred ppm to below 1 ppm, and out-of-transit points are much faster to evaluate.
 

@@ -56,6 +56,25 @@ def evaluate_ldi(ldi, pvo):
     return istar
 
 
+def check_ld_function(f, what: str = 'limb darkening function') -> None:
+    """Raise a `TypeError` unless `f` is a Numba-compiled function.
+
+    The transit models call a custom limb darkening function from compiled code, which works
+    only for functions compiled with Numba. Anything else would fail deep inside Numba when
+    the model is first evaluated.
+    """
+    if isinstance(f, Dispatcher):
+        return
+    if isinstance(f, type) or not hasattr(f, '__code__'):
+        name = f.__name__ if isinstance(f, type) else type(f).__name__
+        kind = 'the class' if isinstance(f, type) else 'an instance of'
+        raise TypeError(f"The {what} must be a Numba-compiled function, but got {kind} '{name}'. To use a "
+                        f"limb darkening model class, derive it from pytransit.models.ldmodel.LDModel "
+                        f"(import the class, do not redefine it) and give the transit model an instance of it.")
+    raise TypeError(f"The {what} '{getattr(f, '__name__', f)}' must be compiled with Numba: "
+                    f"decorate it with @njit.")
+
+
 _ld_evaluators = {}
 
 
