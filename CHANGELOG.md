@@ -1,9 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [2.13.1] - 2026-12-20
 
 ### Changed
 
+- MeepMeep >= 1.2.2 is now required.
 - `RoadRunnerModel`, `TSModel`, `OblatePlanetModel`, and `RoadRunnerModelCL` raise a `TypeError` at creation for a
   custom limb darkening function that is not Numba-compiled, instead of a Numba typing error at evaluation.
 - `GeneralModel` uses the same orbit calculation as the other models: errors for eccentric orbits drop from up to
@@ -17,6 +18,8 @@
   0.05 d, and for a passband with a larger radius ratio than the first one.
 - `LDTkLDModel` turning transits into brightenings (since 2.9.2), swapping `teff` and `logg` in the intensity
   profile lookup (since 2.6), and reading invalid profiles at or above the upper edges of the stellar grid.
+- `QuadraticModel` and `UniformModel` clipping long events, such as eclipses with a radius ratio above one, to a
+  part of their duration.
 
 ## [2.13.0] - 2026-11-26
 
