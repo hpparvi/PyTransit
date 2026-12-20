@@ -16,4 +16,4 @@ emcee
 pyopencl
 mako
 corner
-meepmeep >= 1.1.0
+meepmeep >= 1.2.0
