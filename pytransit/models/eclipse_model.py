@@ -16,8 +16,9 @@
 
 from typing import Union, Optional
 
+from meepmeep.backends.numba.newton import eclipse_light_travel_time
 from numba import njit
-from numpy import ndarray, squeeze, zeros, asarray, ones
+from numpy import ndarray, squeeze, zeros, asarray, ones, any as npany
 from .numba.ma_uniform_nb import uniform_model_v, uniform_model_s
 from ._deprecation import deprecated_evaluation_method
 from .transitmodel import TransitModel
@@ -25,6 +26,18 @@ from .transitmodel import TransitModel
 __all__ = ['EclipseModel']
 
 npfloat = Union[float, ndarray]
+
+
+@njit
+def _eclipse_light_travel_times(p, a, i, e, w, rstar):
+    """Light travel time delays between the transit and the eclipse for a set of parameter vectors [d]."""
+    npv = p.size
+    ltt = zeros(npv)
+    for ipv in range(npv):
+        # Invalid orbits are left to the model kernel, which returns NaN for them.
+        if a[ipv] > 1.0 and 0.0 <= e[ipv] < 0.96:
+            ltt[ipv] = eclipse_light_travel_time(p[ipv], a[ipv], i[ipv], e[ipv], w[ipv], rstar[ipv])
+    return ltt
 
 
 class EclipseModel(TransitModel):
@@ -39,6 +52,12 @@ class EclipseModel(TransitModel):
     to ``1 - fr`` at its bottom, so it can be multiplied straight into a transit model. Without
     `fr`, the model returns the raw uniform-disk occultation profile, which is useful when the
     flux ratio is applied later or fitted separately per passband.
+
+    The eclipse is observed later than the orbit alone predicts, because the light from the planet
+    travels the diameter of the orbit farther at eclipse than at transit: roughly
+    ``2 a R_star / c``, some tens of seconds for a hot Jupiter. The model applies this light travel
+    time correction when the stellar radius `rstar` is given to `evaluate`. The correction is off
+    by default (``rstar=0``).
 
     Examples
     --------
@@ -60,7 +79,7 @@ class EclipseModel(TransitModel):
         super().__init__()
 
     def evaluate(self, k: npfloat, t0: npfloat, p: npfloat, a: npfloat, i: npfloat, e: npfloat = None, w: npfloat = None,
-                 fr: npfloat = None, multiplicative: bool = False, copy: bool = True) -> ndarray:
+                 fr: npfloat = None, multiplicative: bool = False, copy: bool = True, rstar: npfloat = 0.0) -> ndarray:
         """Evaluates a secondary eclipse model for a set of scalar or vector parameters.
 
         Parameters
@@ -84,6 +103,9 @@ class EclipseModel(TransitModel):
         multiplicative
             If True, will return the fraction of the visible planet disk area to the total planet disk area
         copy
+        rstar
+            Stellar radius in solar radii as a float or a 1D vector, used to delay the eclipse by the
+            light travel time between the transit and the eclipse. The default, 0, applies no delay.
 
         Notes
         -----
@@ -103,6 +125,9 @@ class EclipseModel(TransitModel):
             e = 0. if e is None else e
             w = 0. if w is None else w
 
+            if rstar != 0.0:
+                t0 = t0 + eclipse_light_travel_time(p, a, i, e, w, rstar)
+
             flux = uniform_model_s(self.time, k, t0, p, a, i, e, w, self.lcids, self.pbids, self.nsamples,
                                    self.exptimes, zsign=-1.0)
 
@@ -112,6 +137,10 @@ class EclipseModel(TransitModel):
             npv = t0.size
             e = zeros(npv) if e is None else e
             w = zeros(npv) if w is None else w
+
+            if npany(asarray(rstar) != 0.0):
+                bc = lambda v: asarray(v, dtype='d') * ones(npv)
+                t0 = t0 + _eclipse_light_travel_times(bc(p), bc(a), bc(i), bc(e), bc(w), bc(rstar))
 
             if k.ndim == 1:
                 k = k.reshape((k.size,1))

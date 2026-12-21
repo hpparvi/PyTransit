@@ -42,6 +42,14 @@ which is useful when the flux ratio is applied later or fitted per passband.
 The ``multiplicative=True`` option returns the fraction of the planet disk that is visible instead
 of a flux, which is the natural quantity to multiply an arbitrary planetary emission model by.
 
+The model can apply the light travel time correction between the transit and the eclipse, which
+delays the eclipse by roughly :math:`2 a R_\star / c`. The correction is off by default, and is
+turned on by giving `evaluate` the stellar radius in solar radii:
+
+.. code-block:: python
+
+    flux = em.evaluate(k=0.1, t0=0.0, p=1.0, a=3.0, i=0.5*pi, fr=1e-3, rstar=1.2)
+
 .. autoclass:: pytransit.models.eclipse_model.EclipseModel
     :members: evaluate
     :special-members: __init__

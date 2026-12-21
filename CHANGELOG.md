@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `rstar` argument to `EclipseModel.evaluate`, which delays the eclipse by the light travel time. The default,
+  0, applies no delay.
+
 ## [2.13.1] - 2026-12-20
 
 ### Changed
