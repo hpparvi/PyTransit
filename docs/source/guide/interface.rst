@@ -76,8 +76,8 @@ The transit depth is set by ``k``, its duration and shape by ``a``, ``i``, and `
 curvature of its floor by ``ldc``.
 
 Individual models add parameters of their own: the oblate planet model takes a flattening ``f``
-and a projected obliquity ``alpha``, the eclipse model takes a flux ratio ``fr``, and the
-gravity-darkened model takes stellar rotation and gravity darkening parameters. These are
+and a projected obliquity ``alpha``, the eclipse model takes a surface brightness ratio ``fr``, and
+the gravity-darkened model takes stellar rotation and gravity darkening parameters. These are
 documented with the model.
 
 .. tip::
@@ -99,8 +99,8 @@ parameters, and a whole population of parameter vectors; the shapes of the argum
     flux = tm.evaluate(k=0.1, ldc=[0.2, 0.1], t0=0.0, p=1.0, a=3.0, i=0.5*pi)
 
 Models with extra physics extend the argument list rather than adding methods: the oblate planet
-model takes a flattening and a projected obliquity, the eclipse models take a flux ratio, and the
-spectroscopy models return an extra wavelength axis.
+model takes a flattening and a projected obliquity, the eclipse models take a surface brightness
+ratio, and the spectroscopy models return an extra wavelength axis.
 
 .. note::
 

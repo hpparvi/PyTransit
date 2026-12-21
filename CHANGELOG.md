@@ -7,6 +7,23 @@
 - `rstar` argument to `EclipseModel.evaluate`, which delays the eclipse by the light travel time. The default,
   0, applies no delay.
 
+### Changed
+
+- `EclipseSpectroscopyModel.evaluate` accepts a 1D `f` and broadcasts scalar orbital parameters over the
+  parameter vectors.
+- `pytransit.models.new_eclipse_model.EclipseModel` is renamed `EclipseAreaModel`, moved to
+  `pytransit.models.eclipse_area_model`, and exported from `pytransit`.
+- **Breaking**: The `rstar` default of `EclipseSpectroscopyModel.evaluate` and `EclipseAreaModel.evaluate` changed
+  from 1.0 to 0.0, which applies no light travel time delay.
+
+### Fixed
+
+- `EclipseAreaModel` indexing `t0` through the passband indices instead of the epoch indices.
+
+### Deprecated
+
+- `pytransit.models.new_eclipse_model.EclipseModel`; use `pytransit.EclipseAreaModel`.
+
 ## [2.13.1] - 2026-12-20
 
 ### Changed

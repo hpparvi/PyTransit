@@ -31,8 +31,8 @@ so the model is physically correct here rather than merely convenient. Create it
 
     tm = UniformModel(eclipse=True)
 
-:doc:`EclipseModel <eclipse>` does the same thing while also handling the planet-star flux ratio,
-and is usually the better choice.
+:doc:`EclipseModel <eclipse>` does the same thing while also handling the planet-star surface
+brightness ratio, and is usually the better choice.
 
 **Speed-critical work where transit shape does not matter.** Transit searches, injection-recovery
 tests, and rough duration or depth estimates.

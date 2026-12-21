@@ -21,6 +21,8 @@ Choosing a model
       - :doc:`TransmissionSpectroscopyModel <tsmodel>`
     * - Secondary eclipse
       - :doc:`EclipseModel <eclipse>`
+    * - Secondary eclipse combined with a planet emission, reflection, or phase curve model
+      - :doc:`EclipseAreaModel <eclipse>`
     * - Spectroscopic eclipse time series
       - :doc:`EclipseSpectroscopyModel <eclipse>`
     * - Planet with a measurably oblate projection
@@ -97,6 +99,9 @@ The catalogue
     * - :class:`~pytransit.models.eclipse_model.EclipseModel`
       - None
       - Mandel & Agol (ApJ 580, L171, 2002)
+    * - :class:`~pytransit.models.eclipse_area_model.EclipseAreaModel`
+      - None
+      - Parviainen (MNRAS 499, 1633, 2020)
     * - :class:`~pytransit.models.roadrunner.esmodel.EclipseSpectroscopyModel`
       - None
       - Parviainen (MNRAS 499, 1633, 2020)

@@ -28,7 +28,7 @@
 #  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 from typing import Union, List, Optional
 
-from numpy import ndarray, atleast_1d
+from numpy import ndarray, atleast_1d, atleast_2d, asarray, broadcast_to, ascontiguousarray
 from numba import njit
 
 from ..transitmodel import TransitModel
@@ -44,14 +44,20 @@ class EclipseSpectroscopyModel(TransitModel):
     occultation of the planet by the star for many wavelength bins that share a single event,
     computing the eclipse geometry once and reusing it across all bins.
 
-    The quantity of interest in eclipse spectroscopy is the wavelength-dependent planet-star
-    flux ratio, so it is a *parameter* here rather than something folded into the depth: the
-    per-bin flux ratios are passed as the first argument `f` of `evaluate`.
+    The quantity of interest in eclipse spectroscopy is the wavelength-dependent brightness of
+    the planet relative to the star, so it is a *parameter* here rather than something folded
+    into the depth: the per-bin values are passed as the first argument `f` of `evaluate`.
 
-    The model also applies the light travel time correction between the transit and the
-    secondary eclipse, which shifts the eclipse by roughly ``2 a R_star / c`` (about 40 s for a
-    hot Jupiter). The correction needs a physical stellar radius, given through the `rstar`
-    argument of `evaluate` in solar radii.
+    The argument `f` is the planet-star *surface brightness* ratio, the ratio of the fluxes per
+    unit disk area, and not the ratio of the disk-integrated fluxes, which is ``f * k**2``. The
+    light curve is normalised to the combined out-of-eclipse flux of the star and the planet, so
+    the eclipse depth is ``f * k**2 / (1 + f * k**2)``. A disk-integrated flux ratio ``fr``
+    corresponds to ``f = fr / k**2``.
+
+    The model can apply the light travel time correction between the transit and the secondary
+    eclipse, which shifts the eclipse by roughly ``2 a R_star / c`` (about 40 s for a hot
+    Jupiter). The correction needs a physical stellar radius, given through the `rstar` argument
+    of `evaluate` in solar radii. The correction is off by default (``rstar=0``).
 
     Parameters
     ----------
@@ -67,7 +73,9 @@ class EclipseSpectroscopyModel(TransitModel):
 
         em = ESModel()
         em.set_data(time)
-        flux = em.evaluate(f=fr_per_bin, k=0.1, t0=0.0, p=1.0, a=3.0, i=0.5*pi, rstar=1.2)
+        flux = em.evaluate(f=sbratios, k=0.1, t0=0.0, p=1.0, a=3.0, i=0.5*pi, rstar=1.2)
+
+    where ``sbratios`` is an array of surface brightness ratios with shape (npb) or (npv, npb).
     """
 
     def __init__(self, parallel: bool = False):
@@ -77,13 +85,16 @@ class EclipseSpectroscopyModel(TransitModel):
 
     def evaluate(self, f: ndarray, k: Union[float, ndarray], t0: Union[float, ndarray], p: Union[float, ndarray],
                  a: Union[float, ndarray], i: Union[float, ndarray], e: Union[float, ndarray] = 0.0,
-                 w: Union[float, ndarray] = 0.0, rstar: Union[float, ndarray] = 1.0) -> ndarray:
-        """Evaluate the transit model for a set of scalar or vector parameters.
+                 w: Union[float, ndarray] = 0.0, rstar: Union[float, ndarray] = 0.0) -> ndarray:
+        """Evaluate the eclipse model for a set of scalar or vector parameters.
 
         Parameters
         ----------
         f
-            Flux ratios either as a 1D vector or 2D array
+            Planet-star surface brightness ratios as a 1D array with shape (npb), shared by all
+            the parameter vectors, or as a 2D array with shape (npv, npb). The
+            disk-integrated planet-star flux ratio is ``f * k**2``, and the eclipse depth is
+            ``f * k**2 / (1 + f * k**2)``.
         k
             Radius ratio either as a single float or a 1D vector.
         t0
@@ -99,8 +110,9 @@ class EclipseSpectroscopyModel(TransitModel):
         w : optional
             Argument of periastron as a float or a 1D vector.
         rstar : optional
-            Stellar radius in solar radii, used to compute the light travel time
-            correction between transit and secondary eclipse. Defaults to 1.0.
+            Stellar radius in solar radii as a float or a 1D vector, used to delay the eclipse
+            by the light travel time between the transit and the eclipse. The default, 0, applies
+            no delay.
 
         Notes
         -----
@@ -111,14 +123,23 @@ class EclipseSpectroscopyModel(TransitModel):
         Returns
         -------
         ndarray
-            Modelled flux either as a 3D ndarray.
+            Modelled flux as a 3D ndarray with shape (npv, npb, npt), normalised to the combined
+            out-of-eclipse flux of the star and the planet.
         """
-        k, t0, p, a, i, e, w, rstar = map(atleast_1d, (k, t0, p, a, i, e, w, rstar))
-        if rstar.size == 1 and k.size > 1:
-            rstar = rstar.repeat(k.size)
+        f = asarray(f, dtype='d')
+        if f.ndim > 2:
+            raise ValueError("The surface brightness ratios must be given as a 1D array with shape (npb) "
+                             "or a 2D array with shape (npv, npb).")
+        f = atleast_2d(f)
+        k, t0, p, a, i, e, w, rstar = [atleast_1d(asarray(v, dtype='d')) for v in (k, t0, p, a, i, e, w, rstar)]
+
+        # A 1D `f` and scalar orbital parameters are shared by all the parameter vectors.
+        npv = max(f.shape[0], *(v.size for v in (k, t0, p, a, i, e, w, rstar)))
+        f = ascontiguousarray(broadcast_to(f, (npv, f.shape[1])))
+        k, t0, p, a, i, e, w, rstar = [ascontiguousarray(broadcast_to(v, (npv,))) for v in (k, t0, p, a, i, e, w, rstar)]
         return self.model(self.time, k, t0, p, a, i, e, w, rstar, f, self.nsamples[0], self.exptimes[0])
 
     def __call__(self, f: ndarray, k: Union[float, ndarray], t0: Union[float, ndarray], p: Union[float, ndarray],
                  a: Union[float, ndarray], i: Union[float, ndarray], e: Union[float, ndarray] = 0.0,
-                 w: Union[float, ndarray] = 0.0, rstar: Union[float, ndarray] = 1.0) -> ndarray:
+                 w: Union[float, ndarray] = 0.0, rstar: Union[float, ndarray] = 0.0) -> ndarray:
         return self.evaluate(f, k, t0, p, a, i, e, w, rstar)

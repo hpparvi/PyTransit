@@ -38,6 +38,9 @@ Transit models
     * - `EclipseModel`
       - ``from pytransit import EclipseModel``
       - :doc:`../models/eclipse`
+    * - `EclipseAreaModel`
+      - ``from pytransit import EclipseAreaModel``
+      - :doc:`../models/eclipse`
     * - `EclipseSpectroscopyModel`
       - ``from pytransit import ESModel``
       - :doc:`../models/eclipse`

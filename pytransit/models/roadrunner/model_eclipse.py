@@ -12,6 +12,41 @@ from .common import circle_circle_intersection_area_kite as ccia
 def eclipse_model(times: NDArray, k: NDArray, t0: NDArray, p: NDArray, a: NDArray, i: NDArray, e: NDArray, w: NDArray,
                   rstar: float, nlc: int, lcids: NDArray, epids: NDArray, nsamples: int | NDArray,
                   exptimes: int | NDArray):
+    """Visible area of the planet disk during a secondary eclipse.
+
+    Returns the sky-projected area of the planet disk that is not hidden behind the star, in units
+    of the squared stellar radius: ``pi * k**2`` out of eclipse and zero when the planet is fully
+    behind the star. The area is deliberately not normalised. The stellar disk area is ``pi`` in the
+    same units, so multiplying the result by the planet-star surface brightness ratio and dividing
+    by ``pi`` gives the planet flux relative to the stellar flux.
+
+    Parameters
+    ----------
+    times
+        Mid-exposure times as a 1D array with shape (npt).
+    k
+        Radius ratios as a 1D array with shape (npv).
+    t0
+        Transit centers as a 2D array with shape (npv, nep).
+    p, a, i, e, w
+        Orbital periods, scaled semi-major axes, inclinations, eccentricities, and arguments of
+        periastron as 1D arrays with shape (npv).
+    rstar
+        Stellar radius in solar radii, used to delay the eclipse by the light travel time between
+        the transit and the eclipse.
+    nlc
+        Number of light curves.
+    lcids
+        Light curve index for each time as a 1D array with shape (npt).
+    epids
+        Epoch index for each light curve as a 1D array with shape (nlc).
+    nsamples, exptimes
+        Number of supersamples and the exposure time for each light curve.
+
+    Returns
+    -------
+    Visible planet disk area as a 2D array with shape (npv, npt), NaN for an invalid orbit.
+    """
 
     npv = k.shape[0]
     npt = times.size

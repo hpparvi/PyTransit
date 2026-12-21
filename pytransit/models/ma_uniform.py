@@ -54,7 +54,7 @@ class UniformModel(TransitModel):
 
     See Also
     --------
-    EclipseModel : secondary eclipse model with an explicit planet-star flux ratio.
+    EclipseModel : secondary eclipse model with an explicit planet-star surface brightness ratio.
     UniformModelCL : OpenCL implementation of the same model.
     """
 

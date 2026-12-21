@@ -41,17 +41,21 @@ def _eclipse_light_travel_times(p, a, i, e, w, rstar):
 
 
 class EclipseModel(TransitModel):
-    """Secondary eclipse (occultation) model with an explicit planet-star flux ratio.
+    """Secondary eclipse (occultation) model with an explicit planet-star surface brightness ratio.
 
     Models the occultation of the planet by the star. The planet is treated as a uniform disk,
     which is a good approximation for the dayside emission of most planets, and the eclipse
     geometry is the transit geometry with the sign of the projected distance reversed.
 
-    The depth of the event is set by the planet-star flux ratio `fr` passed to `evaluate`. With
-    `fr` given, the model returns a light curve normalised to unity out of eclipse and dipping
-    to ``1 - fr`` at its bottom, so it can be multiplied straight into a transit model. Without
-    `fr`, the model returns the raw uniform-disk occultation profile, which is useful when the
-    flux ratio is applied later or fitted separately per passband.
+    The depth of the event is set by the radius ratio `k` and the `fr` argument of `evaluate`.
+    Despite its name, `fr` is the planet-star *surface brightness* ratio, the ratio of the fluxes
+    per unit disk area, and not the ratio of the disk-integrated fluxes: the eclipse depth is
+    ``k**2 * fr``. With `fr` given, the model returns a light curve normalised to unity out of
+    eclipse and dipping to ``1 - k**2 * fr`` at its bottom, so it can be multiplied straight into
+    a transit model. For a disk-integrated planet-star flux ratio ``f``, use ``fr = f / k**2``.
+    Without `fr`, the model returns the raw uniform-disk occultation profile with a depth of
+    ``k**2``, which is useful when the brightness ratio is applied later or fitted separately per
+    passband.
 
     The eclipse is observed later than the orbit alone predicts, because the light from the planet
     travels the diameter of the orbit farther at eclipse than at transit: roughly
@@ -67,11 +71,11 @@ class EclipseModel(TransitModel):
 
         em = EclipseModel()
         em.set_data(time)
-        flux = em.evaluate(k=0.1, t0=0.0, p=1.0, a=3.0, i=0.5*pi, fr=1e-3)
+        flux = em.evaluate(k=0.1, t0=0.0, p=1.0, a=3.0, i=0.5*pi, fr=0.1)  # Eclipse depth k**2 * fr = 1e-3
 
     See Also
     --------
-    UniformModel : the same geometry without the flux ratio, via ``eclipse=True``.
+    UniformModel : the same geometry without the brightness ratio, via ``eclipse=True``.
     EclipseSpectroscopyModel : eclipse model for spectroscopic time series.
     """
 
@@ -99,7 +103,8 @@ class EclipseModel(TransitModel):
         w
             Argument of periastron as a float or a 1D vector.
         fr
-            Planet-star flux ratio as a float or a 1D vector.
+            Planet-star surface brightness ratio as a float or a 1D vector. The eclipse depth is
+            ``k**2 * fr``, so a disk-integrated flux ratio ``f`` corresponds to ``fr = f / k**2``.
         multiplicative
             If True, will return the fraction of the visible planet disk area to the total planet disk area
         copy
@@ -176,7 +181,7 @@ class EclipseModel(TransitModel):
          w : float, optional
              Argument of periastron as a float.
          fr : float, optional
-             Planet-star flux ratio as a float.
+             Planet-star surface brightness ratio as a float. The eclipse depth is ``k**2 * fr``.
 
 
          Notes
