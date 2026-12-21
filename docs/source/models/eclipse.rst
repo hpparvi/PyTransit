@@ -21,6 +21,44 @@ enough to uniform for the purpose, and the star's limb darkening does not enter 
     ``eclipse=True``. It gives the bare occultation profile; `EclipseModel` adds the brightness ratio,
     which is normally what you want.
 
+.. _eclipse-ltt:
+
+Light travel time
+-----------------
+
+The planet is on the far side of its orbit at eclipse and on the near side at transit, so the light
+of an eclipse travels farther to the observer than the light of a transit. An eclipse is therefore
+observed later than the orbit alone predicts, by
+
+.. math::
+
+    \Delta t = \frac{(z_\mathrm{tr} - z_\mathrm{ec})\, R_\star}{c},
+
+where :math:`z_\mathrm{tr}` and :math:`z_\mathrm{ec}` are the line-of-sight positions of the planet
+at the transit and eclipse centres in units of the stellar radius, positive towards the observer.
+For a circular orbit this is :math:`2 a R_\star \sin i / c`: about 40 s for a hot Jupiter, which is
+comparable to the timing precision of a good eclipse measurement.
+
+All three eclipse models can apply the correction. It needs the physical size of the orbit, so it
+is turned on by giving `evaluate` the stellar radius `rstar` in solar radii. The default,
+``rstar=0``, applies no delay. The transit centre `t0` is the observed transit centre in both
+cases.
+
+The models apply the delay as a **constant shift** of the whole eclipse, calculated at the eclipse
+centre. This is an approximation that neglects two smaller effects:
+
+- The line-of-sight position of the planet changes during the eclipse, so the true delay is
+  slightly smaller at ingress and egress than at the centre. For a hot Jupiter the difference is
+  0.1--0.2 s, and the error in the model is a few times :math:`10^{-4}` of the eclipse depth.
+- On an eccentric orbit the planet moves along the line of sight during the eclipse, which
+  stretches or compresses the observed eclipse by a factor of the order of :math:`v/c`. The error
+  stays below about 0.5 % of the eclipse depth for most orbits, but can reach a few per cent of the
+  depth in ingress and egress for a short-period eccentric orbit around a large star.
+
+Both errors are confined to ingress and egress, are far below the noise of current eclipse
+observations, and scale with `rstar`. The delay between the transit and the eclipse centres itself
+is calculated from the full Keplerian orbit.
+
 EclipseModel
 ------------
 
@@ -52,8 +90,8 @@ The ``multiplicative=True`` option returns the fraction of the planet disk that 
 of a flux, which is the natural quantity to multiply an arbitrary planetary emission model by.
 
 The model can apply the light travel time correction between the transit and the eclipse, which
-delays the eclipse by roughly :math:`2 a R_\star / c`. The correction is off by default, and is
-turned on by giving `evaluate` the stellar radius in solar radii:
+delays the eclipse by roughly :math:`2 a R_\star / c` (see :ref:`eclipse-ltt`). The correction is
+off by default, and is turned on by giving `evaluate` the stellar radius in solar radii:
 
 .. code-block:: python
 
@@ -101,7 +139,8 @@ as a phase curve.
 The model differs from `EclipseModel` in a few other ways:
 
 - The stellar radius `rstar` is a single float, not a value per parameter vector. As with
-  `EclipseModel`, the light travel time correction is off by default and turned on by giving `rstar`.
+  `EclipseModel`, the light travel time correction is off by default and turned on by giving `rstar`
+  (see :ref:`eclipse-ltt`).
 - The radius ratio is a scalar or a 1D vector with one value per parameter vector, not per passband.
   The wavelength dependence belongs to the surface brightness ratio.
 - The transit centre can differ between epochs set with the `epids` argument of `set_data`.
@@ -153,7 +192,7 @@ array with shape ``(npv, npb, npt)``.
     Jupiter -- comparable to the timing precision of a good eclipse measurement, so it is not
     negligible. The correction needs a physical stellar radius, given through `rstar` in solar
     radii. It is off by default (``rstar=0``), as in the other eclipse models, so give `rstar` to
-    turn it on.
+    turn it on. See :ref:`eclipse-ltt` for how the correction is applied.
 
 .. autoclass:: pytransit.models.roadrunner.esmodel.EclipseSpectroscopyModel
     :members: evaluate

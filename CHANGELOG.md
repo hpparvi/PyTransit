@@ -18,7 +18,11 @@
 
 ### Fixed
 
-- `EclipseAreaModel` indexing `t0` through the passband indices instead of the epoch indices.
+- `EclipseAreaModel` indexing `t0` through the passband indices instead of the epoch indices, and returning wrong
+  values for scalar orbital parameters combined with a vector of radius ratios.
+- `EclipseModel.evaluate` failing for an integer `t0`, a vector `fr`, and a per-passband `k` combined with `fr` or
+  `multiplicative`; `fr` can now also be given per passband.
+- `EclipseAreaModel` and `EclipseSpectroscopyModel` returning finite values for an eccentricity of one or above.
 
 ### Deprecated
 

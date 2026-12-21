@@ -16,7 +16,7 @@
 
 from typing import Union
 
-from numpy import squeeze, zeros, atleast_1d, atleast_2d
+from numpy import squeeze, asarray, atleast_1d, broadcast_to, ascontiguousarray
 from numpy.typing import NDArray
 from .roadrunner.model_eclipse import eclipse_model
 from .transitmodel import TransitModel
@@ -88,8 +88,10 @@ class EclipseAreaModel(TransitModel):
         k
             Radius ratio(s) either as a single float or a 1D vector.
         t0
-            Transit center(s) as a float, a 1D vector, or a 2D array with shape (npv, nep) when the
-            transit centers differ between the epochs set with the `epids` argument of `set_data`.
+            Transit center(s) as a float, a 1D vector with a value for each parameter vector, or a
+            2D array with shape (npv, nep) when the transit centers differ between the epochs set
+            with the `epids` argument of `set_data`. For a single parameter vector, a 1D vector
+            gives the transit center for each epoch.
         p
             Orbital period(s) as a float or a 1D vector.
         a
@@ -118,12 +120,23 @@ class EclipseAreaModel(TransitModel):
         ``1 + s * area / pi`` is the light curve normalised to the stellar flux.
         """
 
-        k = atleast_1d(k)
-        t0 = atleast_2d(t0).reshape([k.size, -1])
-        p = atleast_1d(p)
-        a = atleast_1d(a)
-        i = atleast_1d(i)
-        e = zeros(1) if e is None else atleast_1d(e)
-        w = zeros(1) if w is None else atleast_1d(w)
+        e = 0.0 if e is None else e
+        w = 0.0 if w is None else w
+        k, p, a, i, e, w = [atleast_1d(asarray(v, dtype='d')) for v in (k, p, a, i, e, w)]
+        t0 = asarray(t0, dtype='d')
+
+        # Scalar parameters are shared by all the parameter vectors. The kernel does not check the
+        # array bounds, so every parameter needs to have a value for every parameter vector.
+        npv = max(v.size for v in (k, p, a, i, e, w))
+        if t0.ndim == 2:
+            npv = max(npv, t0.shape[0])
+        elif npv == 1:
+            t0 = t0.reshape((1, -1))    # One parameter vector: a 1D t0 gives the centre for each epoch
+        else:
+            t0 = t0.reshape((-1, 1))    # Many parameter vectors: a 1D t0 gives the centre for each vector
+        k, p, a, i, e, w = [ascontiguousarray(broadcast_to(v, (npv,))) for v in (k, p, a, i, e, w)]
+        t0 = ascontiguousarray(broadcast_to(t0, (npv, t0.shape[1])))
+        if self.epids.max() >= t0.shape[1]:
+            raise ValueError("The transit centers must be given for every epoch set with `epids`.")
 
         return squeeze(eclipse_model(self.time, k, t0, p, a, i, e, w, rstar, self.nlc, self.lcids, self.epids, self.nsamples, self.exptimes))

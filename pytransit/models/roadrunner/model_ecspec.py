@@ -26,7 +26,7 @@ def esmodel(times: ndarray, k: ndarray, t0: ndarray, p: ndarray, a: ndarray, i: 
     xyc = zeros((2, 5))  # Taylor series coefficients for the (x, y) position
 
     for ipv in range(npv):
-        if isnan(a[ipv]) or (a[ipv] <= 1.0) or (e[ipv] < 0.0):
+        if isnan(a[ipv]) or (a[ipv] <= 1.0) or not (0.0 <= e[ipv] < 1.0):
             flux[ipv, :, :] = nan
             continue
 

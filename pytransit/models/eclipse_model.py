@@ -103,8 +103,11 @@ class EclipseModel(TransitModel):
         w
             Argument of periastron as a float or a 1D vector.
         fr
-            Planet-star surface brightness ratio as a float or a 1D vector. The eclipse depth is
-            ``k**2 * fr``, so a disk-integrated flux ratio ``f`` corresponds to ``fr = f / k**2``.
+            Planet-star surface brightness ratio. With scalar orbital parameters, a float or a 1D
+            vector with a value for each passband. With vector orbital parameters, a float, a 1D
+            vector with a value for each parameter vector, or a 2D array with shape (npv, npb).
+            The eclipse depth is ``k**2 * fr``, so a disk-integrated flux ratio ``f`` corresponds
+            to ``fr = f / k**2``.
         multiplicative
             If True, will return the fraction of the visible planet disk area to the total planet disk area
         copy
@@ -123,13 +126,16 @@ class EclipseModel(TransitModel):
         """
 
         k = asarray(k)
+        t0 = asarray(t0, dtype='d')
 
         # Scalar parameters branch
         # ------------------------
-        if isinstance(t0, float):
+        if t0.ndim == 0:
+            t0 = float(t0)
             e = 0. if e is None else e
             w = 0. if w is None else w
 
+            rstar = float(squeeze(rstar))
             if rstar != 0.0:
                 t0 = t0 + eclipse_light_travel_time(p, a, i, e, w, rstar)
 
@@ -154,11 +160,41 @@ class EclipseModel(TransitModel):
                                    zsign=-1.0)
 
         if fr is not None:
-            flux = 1.0 + (flux - 1.0) * fr
+            flux = 1.0 + (flux - 1.0) * self._per_point(fr, flux, 'fr')
         elif multiplicative:
-            flux = 1.0 + (flux - 1.0) / k**2
+            flux = 1.0 + (flux - 1.0) / self._per_point(k, flux, 'k')**2
 
         return squeeze(flux)
+
+    def _per_point(self, v, flux: ndarray, name: str):
+        """Expands a per-parameter-vector or per-passband quantity so that it broadcasts with the flux array.
+
+        The flux is either a 1D array with shape (npt) from a scalar evaluation, where a 1D `v` holds a value
+        for each passband, or a 2D array with shape (npv, npt), where a 1D `v` holds a value for each parameter
+        vector and a 2D `v` with shape (npv, npb) a value for each parameter vector and passband.
+        """
+        v = asarray(v, dtype='d')
+        if v.ndim == 0:
+            return v
+        pbids = self.pbids[self.lcids]  # Passband index for each time
+        if flux.ndim == 1:
+            if v.ndim != 1:
+                raise ValueError(f"`{name}` must be a float or a 1D vector with a value for each passband "
+                                 f"when evaluating the model for scalar orbital parameters.")
+            return v[0] if v.size == 1 else self._take_passbands(v, pbids, name)
+        npv = flux.shape[0]
+        if v.ndim == 1:
+            v = v.reshape((-1, 1))
+        if v.ndim != 2 or v.shape[0] not in (1, npv):
+            raise ValueError(f"`{name}` must be a float, a 1D vector with shape (npv), or a 2D array with shape "
+                             f"(npv, npb) when evaluating the model for {npv} parameter vectors.")
+        return v if v.shape[1] == 1 else self._take_passbands(v, pbids, name)
+
+    @staticmethod
+    def _take_passbands(v: ndarray, pbids: ndarray, name: str):
+        if pbids.max() >= v.shape[-1]:
+            raise ValueError(f"`{name}` has {v.shape[-1]} passband values, but the data has {pbids.max() + 1} passbands.")
+        return v[..., pbids]
 
     @deprecated_evaluation_method()
     def evaluate_ps(self, k: float, t0: float, p: float, a: float, i: float, e: float = 0., w: float = 0., fr: Optional[float] = None) -> ndarray:

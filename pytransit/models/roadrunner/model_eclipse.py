@@ -66,7 +66,7 @@ def eclipse_model(times: NDArray, k: NDArray, t0: NDArray, p: NDArray, a: NDArra
     ltts = zeros(npv)
 
     for ipv in range(npv):
-        if isnan(a[ipv]) or (a[ipv] <= 1.0) or (e[ipv] < 0.0):
+        if isnan(a[ipv]) or (a[ipv] <= 1.0) or not (0.0 <= e[ipv] < 1.0):
             pv_is_good[ipv] = False
             continue
 
