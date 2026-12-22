@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- `GravityDarkenedModel` reading past the end of its flux table for surface temperatures at or above `tmax`.
+
 ## [2.14.0] - 2026-12-21
 
 ### Added

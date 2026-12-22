@@ -29,11 +29,12 @@ d2sec = 24.*60.*60.
 def lerpflux_multiband(t, fluxes, t0, dt):
     npb = fluxes.shape[0]
     x = (t-t0) / dt
-    i = int(floor(x))
+    nt = fluxes.shape[1]
     fs = zeros(npb)
-    if i < 0 or i > fluxes.shape[1]:
+    if x < 0.0 or x > nt - 1:
         fs[:] = inf
     else:
+        i = min(int(floor(x)), nt - 2)  # The last interval also covers the upper edge of the table
         a = x - i
         for ipb in range(npb):
             fs[ipb] = (1.-a)*fluxes[ipb, i] + a*fluxes[ipb, i+1]
@@ -43,10 +44,11 @@ def lerpflux_multiband(t, fluxes, t0, dt):
 @njit
 def lerpflux_singleband(t, ipb, fluxes, t0, dt):
     x = (t-t0) / dt
-    i = int(floor(x))
-    if i < 0 or i > fluxes.shape[1]:
+    nt = fluxes.shape[1]
+    if x < 0.0 or x > nt - 1:
         return inf
     else:
+        i = min(int(floor(x)), nt - 2)  # The last interval also covers the upper edge of the table
         a = x - i
         return (1.-a)*fluxes[ipb, i] + a*fluxes[ipb, i+1]
 
