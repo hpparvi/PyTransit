@@ -21,7 +21,7 @@ from math import sqrt
 
 import pytest
 from astropy.utils.exceptions import AstropyDeprecationWarning
-from numpy import pi, linspace, array, isfinite, arccos
+from numpy import pi, linspace, arange, array, isfinite, arccos, tile
 from scipy.integrate import quad
 
 from pytransit import GravityDarkenedModel
@@ -117,3 +117,64 @@ def test_misaligned_transit_over_a_flattened_star_matches_brute_force():
     tm.set_data(linspace(-0.13, 0.13, 300))
     args = (0.1, 0.3, 0.6, 8500.0, 0.0, 0.22, [0.3, 0.2], 0.0, 3.0, 6.0, arccos(0.3 / 6.0), 0.5 * pi)
     assert abs(tm.evaluate(*args) - tm.evaluate_brute(*args, res=800)).max() < 6e-5
+
+
+class TestPassbands:
+    """Every passband has its own limb darkening coefficients, given as a flat list or as one row per passband."""
+    blue, red = BoxcarFilter('blue', 400, 500), BoxcarFilter('red', 700, 900)
+    ldc = [0.4, 0.3, 0.2, 0.1]
+
+    @staticmethod
+    def _model(filters, npb):
+        tm = GravityDarkenedModel(filters=filters, model='blackbody', tmin=6000, tmax=9000)
+        tm.set_data(tile(TIMES, npb), lcids=arange(npb).repeat(TIMES.size), pbids=arange(npb))
+        return tm
+
+    @pytest.mark.parametrize('method', ['evaluate', 'evaluate_brute'])
+    def test_passbands_match_single_passband_models(self, method):
+        flux = getattr(self._model([self.blue, self.red], 2), method)(k=0.1, ldc=self.ldc, **PV).reshape((2, -1))
+        for ipb, band in enumerate((self.blue, self.red)):
+            single = getattr(self._model([band], 1), method)(k=0.1, ldc=self.ldc[2 * ipb:2 * ipb + 2], **PV)
+            assert abs(flux[ipb] - single).max() < 1e-12
+
+    @pytest.mark.parametrize('method', ['evaluate', 'evaluate_brute'])
+    def test_flat_and_two_dimensional_coefficients_agree(self, method):
+        evaluate = getattr(self._model([self.blue, self.red], 2), method)
+        assert (evaluate(k=0.1, ldc=self.ldc, **PV) == evaluate(k=0.1, ldc=array(self.ldc).reshape((2, 2)), **PV)).all()
+
+    @pytest.mark.parametrize('method', ['evaluate', 'evaluate_brute'])
+    def test_more_filters_than_passbands(self, method):
+        """The filters the data does not use need no coefficients, and must not be evaluated."""
+        flux = getattr(self._model([self.blue, self.red], 1), method)(k=0.1, ldc=self.ldc[:2], **PV)
+        assert (flux == getattr(self._model([self.blue], 1), method)(k=0.1, ldc=self.ldc[:2], **PV)).all()
+
+    @pytest.mark.parametrize('method', ['evaluate', 'evaluate_brute'])
+    def test_more_passbands_than_filters_raises(self, method):
+        with pytest.raises(ValueError, match='filter'):
+            getattr(self._model([self.blue], 2), method)(k=0.1, ldc=self.ldc, **PV)
+
+    @pytest.mark.parametrize('method', ['evaluate', 'evaluate_brute'])
+    def test_wrong_number_of_coefficients_raises(self, method):
+        with pytest.raises(ValueError, match='two limb darkening coefficients'):
+            getattr(self._model([self.blue, self.red], 2), method)(k=0.1, ldc=self.ldc[:2], **PV)
+
+    def test_visualize_uses_the_coefficients_of_the_passband(self):
+        """A single pair of coefficients is used for whichever passband is drawn."""
+        pytest.importorskip('pyrr')
+        import matplotlib
+        matplotlib.use('Agg')
+        from matplotlib.pyplot import close
+        tm = self._model([self.blue, self.red], 2)
+        args = dict(k=0.1, p=2.0, rho=0.5, b=0.0, e=0.0, w=0.0, alpha=0.4, rperiod=0.5, tpole=8000.0, istar=0.3,
+                    beta=0.25, passband=1)
+
+        def image(ldc):
+            ax = tm.visualize(ldc=ldc, **args)
+            values = ax.collections[0].get_array()
+            close(ax.figure)
+            return array(values)
+
+        flat = image(self.ldc)
+        assert (flat == image([self.ldc[:2], self.ldc[2:]])).all()
+        assert (flat == image(self.ldc[2:])).all()
+        assert (flat != image(self.ldc[:2])).any()

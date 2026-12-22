@@ -13,14 +13,14 @@
 #
 #  You should have received a copy of the GNU General Public License
 #  along with this program.  If not, see <https://www.gnu.org/licenses/>.
-from typing import Union, Iterable
+from typing import Iterable, Tuple, Union
 
 from astropy import units as u
 from astropy.constants import R_sun, M_sun
 from matplotlib.patches import Circle
 from matplotlib.pyplot import subplots, setp
 from numpy import linspace, sin, cos, array, ndarray, asarray, squeeze, cross, newaxis, pi, where, nan, full, degrees, \
-    zeros, polyfit, atleast_2d, atleast_1d, nansum, zeros_like
+    zeros, polyfit, atleast_1d, nansum, zeros_like
 from numpy.linalg import norm
 from scipy.interpolate import interp1d
 from scipy.spatial.transform import Rotation
@@ -214,7 +214,9 @@ class GravityDarkenedModel(TransitModel):
         else:
             fig, ax = None, ax
 
-        ldc = atleast_2d(ldc)
+        ldc = asarray(ldc, dtype=float).reshape((-1, 2))
+        if ldc.shape[0] == 1:
+            ldc = ldc.repeat(passband + 1, axis=0)
         a = as_from_rhop(rho, p)
         inc = i_from_baew(b, a, e, w)
         mstar, ostar, gpole, f, _ = map_osm(rstar=self.rstar, dstar=rho, rperiod=rperiod, phi=0.0)
@@ -269,7 +271,7 @@ class GravityDarkenedModel(TransitModel):
         # -------------
         ax.text(0.025, 0.95, f"i$_\\star$ = {degrees(istar):.1f}$^\\circ$", transform=ax.transAxes)
         ax.text(0.025, 0.90, f"i$_\\mathrm{{p}}$ = {degrees(inc):.1f}$^\\circ$", transform=ax.transAxes)
-        ax.text(1 - 0.025, 0.95, fr"$\\alpha$ = {degrees(alpha):.1f}$^\\circ$", transform=ax.transAxes, ha='right')
+        ax.text(1 - 0.025, 0.95, fr"$\alpha$ = {degrees(alpha):.1f}$^\circ$", transform=ax.transAxes, ha='right')
         ax.text(0.025, 0.05, f"f = {f:.1f}", transform=ax.transAxes)
 
         setp(ax, xlim=(-1.1, 1.1), ylim=(-1.1, 1.1), xticks=[], yticks=[])
@@ -297,7 +299,8 @@ class GravityDarkenedModel(TransitModel):
         beta : float
             Gravity darkening exponent.
         ldc : array-like
-            Quadratic limb darkening coefficients, two per passband, as a 1D array or a list.
+            Quadratic limb darkening coefficients, two per passband, as a flat list or array, or as a 2D
+            array with one row per passband.
         t0 : float
             Zero epoch.
         p : float
@@ -371,19 +374,31 @@ class GravityDarkenedModel(TransitModel):
         """
         return self._evaluate(asarray(k), rho, rperiod, tpole, phi, beta, asarray(ldc), t0, p, a, i, l, e, w)
 
+    def _passband_arrays(self, ldc: Union[ndarray, Iterable[float]]) -> Tuple[ndarray, ndarray]:
+        """The limb darkening coefficients and flux tables with one row for each passband of the data.
+
+        The kernels index both by the passband, and loop over the passbands of the flux table, so the two
+        arrays must have the same number of rows.
+        """
+        if self.time is None:
+            raise ValueError("Need to set the data before calling the transit model.")
+        if self.npb > self._flux_table.shape[0]:
+            raise ValueError(f"The data has {self.npb} passbands, but the model was created with "
+                             f"{self._flux_table.shape[0]} filters.")
+        ldc = asarray(ldc, dtype=float)
+        if ldc.size != 2 * self.npb:
+            raise ValueError("The quadratic model needs two limb darkening coefficients per passband")
+        return ldc.reshape((self.npb, 2)), self._flux_table[:self.npb]
+
     def _evaluate(self, k: ndarray, rho: float, rperiod: float, tpole: float, phi: float, beta: float,
                   ldc: ndarray, t0: float, p: float, a: float, i: float, l: float, e: float, w: float) -> ndarray:
         """The model evaluation shared by `evaluate` and the deprecated `evaluate_ps`."""
-        if self.time is None:
-            raise ValueError("Need to set the data before calling the transit model.")
-        if ldc.size != 2*self.npb:
-            raise ValueError("The quadratic model needs two limb darkening coefficients per passband")
-
+        ldc, flux_table = self._passband_arrays(ldc)
         mstar, ostar, gpole, f, feff = map_osm(self.rstar, rho, rperiod, phi)
         sphi, cphi = sin(phi), cos(phi)
 
         flux = oblate_model_s(self.time, k, t0, p, a, l, i, e, w, ldc, mstar, self.rstar, ostar, tpole, gpole, f, feff,
-                              sphi, cphi, beta, self._flux_table, self._teff0, self._dteff,
+                              sphi, cphi, beta, flux_table, self._teff0, self._dteff,
                               self.tres, self._ts, self._xs, self._ys,
                               self._xp, self._yp, self.lcids, self.pbids, self.nsamples, self.exptimes, self.npb, self.accurate_mu)
 
@@ -423,12 +438,12 @@ class GravityDarkenedModel(TransitModel):
         """
         mstar, ostar, gpole, f, feff = map_osm(self.rstar, rho, rperiod, phi)
         sphi, cphi = sin(phi), cos(phi)
-        ldc = atleast_2d(ldc)
+        ldc, flux_table = self._passband_arrays(ldc)
         k = atleast_1d(k)
 
         st, sx, sy = create_star_xy(res)
         fstar = create_star_luminosity(res, sx, sy, mstar, self.rstar, ostar, tpole, gpole, f,
-                                       sphi, cphi, beta, ldc, self._flux_table, self._teff0, self._dteff, self.accurate_mu)
+                                       sphi, cphi, beta, ldc, flux_table, self._teff0, self._dteff, self.accurate_mu)
         px, py = xy_taylor_vt(self.time - t0, l, solve2d(0.0, p, a, i, e, w))
 
         if plot:

@@ -15,6 +15,9 @@
 ### Fixed
 
 - `GravityDarkenedModel` reading past the end of its flux table for surface temperatures at or above `tmax`.
+- `GravityDarkenedModel` reading invalid limb darkening coefficients for the second and later passbands, and for a model
+  with more filters than the data has passbands.
+- `GravityDarkenedModel.visualize` failing with a label parsing error.
 - `RoadRunnerModel`, `RoadRunnerModelCL`, `OblatePlanetModel`, and `GravityDarkenedModel` transits clipped for a
   passband with a larger radius ratio than the first one.
 - `RoadRunnerModel` and `OblatePlanetModel` reading invalid zero epochs for a `t0` shared by several epochs, and
