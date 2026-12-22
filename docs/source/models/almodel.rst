@@ -24,7 +24,14 @@ difference gives the light curve a small asymmetry, which transmission spectrosc
 to measure.
 
 The model describes the planet as two half-disks with different radii that share a centre and a straight dividing
-line (von Paris et al., 2016; Espinoza & Jones, 2021). It has three parameters in place of the usual radius ratio:
+line. This description was introduced by `von Paris et al. (A&A 589, A52, 2016)
+<https://doi.org/10.1051/0004-6361/201527894>`_, who calculated the light curves numerically and used them to search
+for uneven cloud cover in Kepler and HST transits. `Espinoza & Jones (AJ 162, 165, 2021)
+<https://doi.org/10.3847/1538-3881/ac134d>`_ added the rotation of the dividing line and a faster semi-analytic
+solution, and studied how well TESS and JWST can detect the effect. Their solution is available in the ``catwoman``
+package (`Jones & Espinoza, JOSS 5, 2382, 2020 <https://doi.org/10.21105/joss.02382>`_).
+
+The model has three parameters in place of the usual radius ratio:
 
 ``k1``
     The radius ratio of the limb facing the direction ``phi``.
@@ -68,8 +75,12 @@ Fitting the model
 
     The asymmetry is nearly degenerate with the transit centre. For ``k1 = 0.1`` and ``k2 = 0.0949``, a difference
     of 500 ppm between the limb depths, a symmetric planet transiting 17 seconds earlier gives the same light curve
-    to about 10 ppm on an orbit with a period of three days and ``a = 8``. The limb radii are well constrained only if the transit centre is known independently, or
-    shared between light curves with different asymmetries.
+    to about 10 ppm on an orbit with a period of three days and ``a = 8``. The limb radii are well constrained
+    only if the transit centre is known independently, or shared between light curves with different asymmetries.
+
+Von Paris et al. (2016) already noted this degeneracy, and the simulations by Espinoza & Jones (2021) show how
+strongly it limits a detection from a single white light curve. They point to spectroscopy as the way around it: the
+limb radii change with wavelength, but the transit centre does not.
 
 The parameters ``(k1, k2, phi)`` and ``(k2, k1, phi + pi)`` describe the same planet, so ``phi`` should be
 restricted to a half circle when it is a free parameter.
@@ -80,7 +91,9 @@ How it works
 Two half-disks with radii :math:`k_1` and :math:`k_2` are the same shape as a full circle with the smaller radius
 and a half-ring that fills the space between the two radii on the larger side. The flux behind the circle comes
 from RoadRunner's mean intensity table and the circle-circle overlap area. Only the half-ring needs new
-calculations, and because it is thin, its relative error matters little.
+calculations, and because it is thin, its relative error matters little. The solution by Espinoza & Jones (2021) is
+different: it divides the star into narrow rings of constant intensity, and sums the area that the half-disks cover in
+each ring for every exposure.
 
 .. plot::
     :context: close-figs
@@ -147,10 +160,11 @@ the half-ring calculations between passbands.
 Limitations
 -----------
 
-- The radius changes abruptly at the dividing line, while a real atmosphere varies smoothly along the terminator.
-- The direction ``phi`` is fixed on the sky. The ``catwoman`` package keeps its angle fixed to the direction of
-  motion instead, and measures it to the dividing line rather than to a limb. For a planet with ``a = 10`` the
-  direction of motion turns by less than a degree during a transit.
+- The radius changes abruptly at the dividing line, while the terminator of a real atmosphere can change smoothly, as
+  Espinoza & Jones (2021) point out for their model.
+- The direction ``phi`` is fixed on the sky, while ``catwoman`` keeps its angle fixed to the direction of motion. For a
+  planet with ``a = 10`` the direction of motion turns by less than a degree during a transit. The angles also have a
+  different zero point: ``phi`` equals the ``catwoman`` angle plus 90 degrees when ``k1`` is its first radius.
 - Radius ratios above one are not supported.
 
 API
