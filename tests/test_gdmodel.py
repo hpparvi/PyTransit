@@ -21,12 +21,13 @@ from math import sqrt
 
 import pytest
 from astropy.utils.exceptions import AstropyDeprecationWarning
+from meepmeep.backends.numba.point2d import solve2d
 from numpy import pi, linspace, arange, array, isfinite, arccos, tile
 from scipy.integrate import quad
 
 from pytransit import GravityDarkenedModel
 from pytransit.contamination import BoxcarFilter
-from pytransit.models.numba.gdmodel import star_planet_overlap
+from pytransit.models.numba.gdmodel import calculate_luminosity_interpolation_table, map_osm, star_planet_overlap
 
 TIMES = linspace(-0.12, 0.12, 300)
 PV = dict(rho=0.5, rperiod=0.5, tpole=8000.0, phi=0.3, beta=0.25, t0=0.0, p=2.0, a=5.0, i=0.5 * pi, l=0.4)
@@ -158,6 +159,29 @@ class TestPassbands:
         with pytest.raises(ValueError, match='two limb darkening coefficients'):
             getattr(self._model([self.blue, self.red], 2), method)(k=0.1, ldc=self.ldc[:2], **PV)
 
+    @pytest.mark.parametrize('method', ['evaluate', 'evaluate_brute'])
+    @pytest.mark.parametrize('ks', [[0.1, 0.11], [0.2, 0.1], [0.05, 0.1]])
+    @pytest.mark.parametrize('b', [0.0, 0.9])
+    def test_passband_dependent_radius_ratios(self, method, ks, b):
+        """The brightness behind the planet must be averaged over the planet's own disk in each passband."""
+        pars = dict(PV, i=arccos(b / PV['a']))
+        flux = getattr(self._model([self.blue, self.red], 2), method)(k=array(ks), ldc=self.ldc, **pars).reshape((2, -1))
+        for ipb, band in enumerate((self.blue, self.red)):
+            single = getattr(self._model([band], 1), method)(k=ks[ipb], ldc=self.ldc[2 * ipb:2 * ipb + 2], **pars)
+            assert abs(flux[ipb] - single).max() < 1e-12
+
+    @pytest.mark.parametrize('ks', [[0.05, 0.2], [0.2, 0.05]])
+    def test_planet_that_transits_in_only_one_passband(self, ks):
+        pars = dict(PV, i=arccos(1.1 / PV['a']))
+        flux = self._model([self.blue, self.red], 2).evaluate(k=array(ks), ldc=self.ldc, **pars).reshape((2, -1))
+        for k, f in zip(ks, flux):
+            assert (f == 1.0).all() if k == 0.05 else (isfinite(f).all() and f.min() < 0.9999)
+
+    @pytest.mark.parametrize('method', ['evaluate', 'evaluate_brute'])
+    def test_wrong_number_of_radius_ratios_raises(self, method):
+        with pytest.raises(ValueError, match='radius ratio'):
+            getattr(self._model([self.blue, self.red], 2), method)(k=array([0.1, 0.1, 0.1]), ldc=self.ldc, **PV)
+
     def test_visualize_uses_the_coefficients_of_the_passband(self):
         """A single pair of coefficients is used for whichever passband is drawn."""
         pytest.importorskip('pyrr')
@@ -178,3 +202,19 @@ class TestPassbands:
         assert (flat == image([self.ldc[:2], self.ldc[2:]])).all()
         assert (flat == image(self.ldc[2:])).all()
         assert (flat != image(self.ldc[:2])).any()
+
+
+@pytest.mark.parametrize('b', [1.05, 1.11, 1.5])
+def test_luminosity_table_of_a_planet_that_misses_the_star(b):
+    """The table has no valid values, which the loops that fill its ends must not search for past the array.
+
+    The function is run without compiling it, because a compiled function does not check the array bounds.
+    """
+    tm = GravityDarkenedModel(filters=BoxcarFilter('blue', 400, 500), model='blackbody', tmin=6000, tmax=9000)
+    mstar, ostar, gpole, f, feff = map_osm(tm.rstar, PV['rho'], PV['rperiod'], 0.0)
+    c = solve2d(0.0, PV['p'], PV['a'], arccos(b / PV['a']), 0.0, 0.0)
+    times, table = calculate_luminosity_interpolation_table.py_func(
+        tm.tres, array([0.1]), tm._xp, tm._yp, 0.0, 1.0, c, mstar, tm.rstar, ostar, PV['tpole'], gpole, f, 0.0, 1.0,
+        PV['beta'], array([[0.2, 0.1]]), tm._flux_table, tm._teff0, tm._dteff, True)
+    assert isfinite(times).all() and (times[:, 1:] > times[:, :-1]).all()
+    assert (table == 0.0).all()

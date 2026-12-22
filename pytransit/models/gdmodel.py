@@ -391,11 +391,19 @@ class GravityDarkenedModel(TransitModel):
             raise ValueError("The quadratic model needs two limb darkening coefficients per passband")
         return ldc.reshape((self.npb, 2)), self._flux_table[:self.npb]
 
-    def _evaluate(self, k: ndarray, rho: float, rperiod: float, tpole: float, phi: float, beta: float,
+    def _radius_ratios(self, k: Union[float, ndarray]) -> ndarray:
+        """The radius ratio for each passband of the data."""
+        k = atleast_1d(asarray(k, dtype=float))
+        if k.size not in (1, self.npb):
+            raise ValueError(f"Give either one radius ratio or one per passband ({self.npb}).")
+        return full(self.npb, k[0]) if k.size == 1 else k
+
+    def _evaluate(self, k: Union[float, ndarray], rho: float, rperiod: float, tpole: float, phi: float, beta: float,
                   ldc: ndarray, t0: float, p: float, a: float, i: float, l: float, e: float, w: float) -> ndarray:
         """The model evaluation shared by `evaluate` and the deprecated `evaluate_ps`."""
         ldc, flux_table = self._passband_arrays(ldc)
-        if not (valid_parameters(atleast_1d(k), t0, p, a, i, e, w) and isfinite([rho, rperiod, tpole, phi, beta, l]).all()):
+        k = self._radius_ratios(k)
+        if not (valid_parameters(k, t0, p, a, i, e, w) and isfinite([rho, rperiod, tpole, phi, beta, l]).all()):
             return full(self.npt, inf)
 
         mstar, ostar, gpole, f, feff = map_osm(self.rstar, rho, rperiod, phi)
@@ -443,7 +451,7 @@ class GravityDarkenedModel(TransitModel):
         mstar, ostar, gpole, f, feff = map_osm(self.rstar, rho, rperiod, phi)
         sphi, cphi = sin(phi), cos(phi)
         ldc, flux_table = self._passband_arrays(ldc)
-        k = atleast_1d(k)
+        k = self._radius_ratios(k)
 
         st, sx, sy = create_star_xy(res)
         fstar = create_star_luminosity(res, sx, sy, mstar, self.rstar, ostar, tpole, gpole, f,
@@ -461,6 +469,6 @@ class GravityDarkenedModel(TransitModel):
         for j in range(px.size):
             ilc = self.lcids[j]
             ipb = self.pbids[ilc]
-            m = ~((sx - px[j]) ** 2 + (sy - py[j]) ** 2 < k[0] ** 2).reshape((res, res))
+            m = ~((sx - px[j]) ** 2 + (sy - py[j]) ** 2 < k[ipb] ** 2).reshape((res, res))
             rflux[j] = nansum(fstar[ipb] * m) / fnorm[ipb]
         return rflux

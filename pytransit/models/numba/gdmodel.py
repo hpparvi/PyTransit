@@ -404,37 +404,36 @@ def mean_luminosity_under_planet(x, y, mstar, rstar, ostar, tpole, gpole, f, sph
 def calculate_luminosity_interpolation_table(res, k, xp, yp, sa, ca, c,
                                              mstar, rstar, ostar, tpole, gpole, f, sphi, cphi, beta, ldc,
                                              ftable, t0, dt, accurate_mu):
-    t1 = find_contact_point(k, 1, c)
-    t4 = find_contact_point(k, 4, c)
-    times = linspace(t1, t4, res)
+    """Tabulate the mean luminosity behind the planet over the transit for each passband.
 
-    npb = ftable.shape[0]
+    The average is taken over the planet's disk, and the table spans the transit, so both depend on the radius
+    ratio of the passband. Returns the times and the luminosities as ``(npb, res)`` arrays. The luminosity is
+    zero for a passband where no part of the planet's disk is found in front of the star.
+    """
+    npb = k.size
+    times = zeros((npb, res))
     lt = zeros((npb, res))
     for ipb in range(npb):
-        for i in range(lt.shape[1]):
-            x, y = xy_taylor_st(times[i], sa, ca, c)
-            xs = x + k * xp
-            ys = y + k * yp
+        times[ipb] = linspace(find_contact_point(k[ipb], 1, c), find_contact_point(k[ipb], 4, c), res)
+        for i in range(res):
+            x, y = xy_taylor_st(times[ipb, i], sa, ca, c)
+            xs = x + k[ipb] * xp
+            ys = y + k[ipb] * yp
             lt[ipb, i] = mean_luminosity_under_planet(xs, ys, mstar, rstar, ostar, tpole, gpole, f, sphi, cphi, beta, ldc,
                                                  ipb, ftable, t0, dt, accurate_mu)
 
-        i = 0
-        while isnan(lt[ipb, i]):
-            i += 1
-
-        ifill = lt[ipb, i]
-        while i >= 0:
-            lt[ipb, i] = ifill
-            i -= 1
-
-        i = lt.shape[1] - 1
-        while isnan(lt[ipb, i]):
-            i -= 1
-
-        ifill = lt[ipb, i]
-        while i < lt.shape[1]:
-            lt[ipb, i] = ifill
-            i += 1
+        # The mean is NaN where the whole planet is outside the star. Extend the first and the last valid value to
+        # the ends of the table.
+        first, last = 0, res - 1
+        while first < res and isnan(lt[ipb, first]):
+            first += 1
+        if first == res:
+            lt[ipb, :] = 0.0
+            continue
+        while isnan(lt[ipb, last]):
+            last -= 1
+        lt[ipb, :first] = lt[ipb, first]
+        lt[ipb, last + 1:] = lt[ipb, last]
 
     return times, lt
 
@@ -548,10 +547,10 @@ def oblate_model_s(t, k, t0, p, a, aa, i, e, w, ldc,
 
     npt = t.size
     flux = zeros(npt)
-    tp, lp = calculate_luminosity_interpolation_table(tres, k[0], xp, yp, sa, ca, c,
+    tp, lp = calculate_luminosity_interpolation_table(tres, k, xp, yp, sa, ca, c,
                                                       mstar, rstar, ostar, tpole, gpole, f,
                                                       sphi, cphi, beta, ldc, ftable, teff0, dteff, accurate_mu)
-    dtp = tp[1] - tp[0]
+    dtp = tp[:, 1] - tp[:, 0]
 
     ls = create_star_luminosity(ts.size, xs, ys, mstar, rstar, ostar, tpole, gpole,
                                 f, sphi, cphi, beta, ldc, ftable, teff0, dteff, accurate_mu)
@@ -570,16 +569,11 @@ def oblate_model_s(t, k, t0, p, a, aa, i, e, w, ldc,
             ilc = lcids[j]
             ipb = pbids[ilc]
 
-            if k.size == 1:
-                _k = k[0]
-            else:
-                _k = k[ipb]
-
             for isample in range(1, nsamples[ilc] + 1):
                 time_offset = exptimes[ilc] * ((isample - 0.5) / nsamples[ilc] - 0.5)
 
                 to = tc + time_offset
-                it = int(floor((to - tp[0]) / dtp))
+                it = int(floor((to - tp[ipb, 0]) / dtp[ipb]))
                 if it < 0:
                     it = 0
                     at = 0.0
@@ -587,12 +581,12 @@ def oblate_model_s(t, k, t0, p, a, aa, i, e, w, ldc,
                     it = lp.shape[1] - 2
                     at = 1.0
                 else:
-                    at = (to - tp[it]) / dtp
+                    at = (to - tp[ipb, it]) / dtp[ipb]
                 ml = (1.0 - at) * lp[ipb, it] + at * lp[ipb, it + 1]
 
                 x, y = xy_taylor_st(to, sa, ca, c)
 
-                ia = star_planet_overlap(x, y, _k, feff)
+                ia = star_planet_overlap(x, y, k[ipb], feff)
                 flux[j] += (istar[ipb] - ml * ia) / istar[ipb]
 
             flux[j] /= nsamples[ilc]
