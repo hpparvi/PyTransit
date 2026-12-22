@@ -12,6 +12,10 @@
 
 - `QuadraticModelCL`, `UniformModelCL`, and `QPower2ModelCL` use the same MeepMeep orbit as the Numba models.
 
+### Removed
+
+- `OCLTDVLPF`, which called a nonexistent transit model method and could not be evaluated.
+
 ### Fixed
 
 - `GravityDarkenedModel` reading past the end of its flux table for surface temperatures at or above `tmax`.
