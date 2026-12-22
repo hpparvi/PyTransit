@@ -5,6 +5,8 @@
 ### Fixed
 
 - `GravityDarkenedModel` reading past the end of its flux table for surface temperatures at or above `tmax`.
+- `RoadRunnerModel`, `RoadRunnerModelCL`, `OblatePlanetModel`, and `GravityDarkenedModel` transits clipped for a
+  passband with a larger radius ratio than the first one.
 
 ## [2.14.0] - 2026-12-21
 

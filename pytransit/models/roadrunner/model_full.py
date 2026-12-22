@@ -2,6 +2,7 @@ from meepmeep.backends.numba.point2d import pos_c, solve2d, bounding_box
 from numba import njit, prange
 from numpy import zeros, ndarray, isnan, nan, full, floor, empty, sqrt, pi
 
+from ..numba.ma_quadratic_nb import largest_radius_ratio
 from .common import (g_nodes, table_sizes, ldm_nodes, ldm_table, split_cubic_coefficients, split_point, ldm_lookup,
                      ldm_lookup_full,
                      valid_radius_ratios)
@@ -73,7 +74,7 @@ def rr_precompute_pv(k: ndarray, p: float, a: float, i: float, e: float, w: floa
     # -----------------------------#
     # Calculate the bounding boxes #
     # -----------------------------#
-    bt1, bt4 = bounding_box(k[0], xyc)
+    bt1, bt4 = bounding_box(largest_radius_ratio(k), xyc)
     for ilc in range(exptimes.size):
         bbs[ilc, 0] = bt1 - (0.003 + exptimes[ilc])
         bbs[ilc, 1] = bt4 + (0.003 + exptimes[ilc])

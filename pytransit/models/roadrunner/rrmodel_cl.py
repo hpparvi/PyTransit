@@ -42,7 +42,7 @@ __all__ = ['RoadRunnerModelCL']
 
 
 @njit(cache=True)
-def _expansion_arrays(valid, p, a, i, e, w, k0, exptimes):
+def _expansion_arrays(valid, p, a, i, e, w, kmax, exptimes):
     """Taylor series coefficients for the sky position, and the transit bounding boxes.
 
     A port of the orbit half of `model_full.rr_precompute`, so that both backends evaluate the
@@ -57,7 +57,7 @@ def _expansion_arrays(valid, p, a, i, e, w, k0, exptimes):
         if not valid[ipv]:
             continue
         xyc[ipv] = solve2d(0.0, p[ipv], a[ipv], i[ipv], e[ipv], w[ipv])
-        bt1, bt4 = bounding_box(k0[ipv], xyc[ipv])
+        bt1, bt4 = bounding_box(kmax[ipv], xyc[ipv])
         for ilc in range(nlc):
             bbs[ipv, ilc, 0] = bt1 - (0.003 + exptimes[ilc])
             bbs[ipv, ilc, 1] = bt4 + (0.003 + exptimes[ilc])
@@ -534,7 +534,7 @@ class RoadRunnerModelCL(OpenCLTransitModel):
         # The solvers and the expansion point placement stay on the host by MeepMeep's contract;
         # the device only evaluates the polynomial.
         orb = [ascontiguousarray(pvp[:, nk + j], float64) for j in range(1, 6)]
-        xyc, bbs = _expansion_arrays(valid, *orb, ascontiguousarray(ks[:, 0], float64),
+        xyc, bbs = _expansion_arrays(valid, *orb, ks.max(1).astype(float64),
                                      asarray(self.exptimes, dtype=float64))
 
         cl.enqueue_copy(self.queue, self._b_ks, ks)

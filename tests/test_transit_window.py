@@ -14,7 +14,7 @@
 #  You should have received a copy of the GNU General Public License
 #  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-"""The transit window of the uniform and qpower2 models.
+"""The transit window of the transit models.
 
 The kernels evaluate the model only inside a window around the transit and set the flux to one
 outside it, so the window must cover every exposure that reaches into the transit, for the
@@ -24,7 +24,9 @@ largest radius ratio of the passbands.
 import pytest
 from numpy import pi, array, arange, linspace, concatenate, repeat, tile, full, atleast_2d
 
-from pytransit import UniformModel, QPower2Model
+from pytransit import (UniformModel, QPower2Model, RoadRunnerModel, OblatePlanetModel,
+                       TransmissionSpectroscopyModel, GravityDarkenedModel)
+from pytransit.contamination.filter import BoxcarFilter
 
 LDC = array([0.6, 0.5])
 T0, P, A, I = 0.0, 300.0, 190.0, 0.5 * pi   # A slow orbit: the planet moves about four stellar radii in a day
@@ -82,3 +84,67 @@ class TestTransitWindow:
         reference = _evaluate(tm, k[1:], population)
 
         assert abs(second_passband - reference).max() < 1e-12
+
+
+def _rrmodel_cl():
+    cl = pytest.importorskip('pyopencl')
+    from pytransit.models.roadrunner.rrmodel_cl import RoadRunnerModelCL
+    try:
+        return RoadRunnerModelCL('quadratic')
+    except cl.Error as e:
+        pytest.skip(f'No OpenCL device available: {e}')
+
+
+# Model constructors, and the parameters between the radius ratio and the limb darkening coefficients.
+ROADRUNNER_MODELS = {'RoadRunnerModel': (lambda: RoadRunnerModel('quadratic'), ()),
+                     'RoadRunnerModelCL': (_rrmodel_cl, ()),
+                     'OblatePlanetModel': (lambda: OblatePlanetModel('quadratic'), (0.1, 0.3))}
+
+
+class TestLargestRadiusRatioSetsTheWindow:
+    """A passband with a larger radius ratio than the first one keeps its ingress and egress."""
+    times = linspace(-0.4, 0.4, 801)
+    k = array([0.05, 0.3])
+
+    def two_passbands(self, tm):
+        tm.set_data(concatenate([self.times, self.times]), lcids=repeat([0, 1], self.times.size), pbids=[0, 1])
+        return tm
+
+    @pytest.mark.parametrize("name", ROADRUNNER_MODELS)
+    @pytest.mark.parametrize("npv", [1, 2])
+    def test_roadrunner_models(self, name, npv):
+        create, shape = ROADRUNNER_MODELS[name]
+        orbit = (T0, P, A, I) if npv == 1 else (full(2, T0), full(2, P), full(2, A), full(2, I))
+        if npv == 2:
+            shape = tuple(full(2, x) for x in shape)
+        ldc = [0.4, 0.3]
+
+        flux = self.two_passbands(create()).evaluate(tile(self.k, (npv, 1)), *shape, tile(ldc, (npv, 2, 1)), *orbit)
+        tm = create()
+        tm.set_data(self.times)
+        reference = tm.evaluate(self.k[1], *[x if npv == 1 else x[0] for x in shape], ldc, T0, P, A, I)
+
+        assert reference.min() < 0.95
+        assert abs(atleast_2d(flux)[-1, self.times.size:] - reference).max() < 1e-6
+
+    def test_gravity_darkened_model(self):
+        """The model samples the mean luminosity for the first radius ratio, so the comparison is approximate."""
+        def evaluate(filters, k, set_data):
+            tm = GravityDarkenedModel(filters=filters, model='blackbody', tmin=5000, tmax=9500)
+            set_data(tm)
+            return tm.evaluate(k, 0.3, 1e4, 8500.0, 0.0, 0.22, [0.0, 0.0] * len(filters), T0, P, A, I)
+
+        band = BoxcarFilter('blue', 400, 500)
+        flux = evaluate([band, band], self.k, self.two_passbands)[self.times.size:]
+        reference = evaluate([band], self.k[1], lambda tm: tm.set_data(self.times))
+        assert abs(flux - reference).max() < 1e-4
+
+    def test_transmission_spectroscopy_model(self):
+        """The model linearises the areas around the mean radius ratio, so no flux is blocked outside its contacts."""
+        tm = TransmissionSpectroscopyModel('quadratic')
+        tm.set_data(self.times)
+        flux = tm.evaluate(array([[0.28, 0.32]]), tile([0.4, 0.3], (1, 2, 1)), T0, P, A, I)
+        z = 2 * pi * A / P * abs(self.times)
+        blocked = 1.0 - flux.reshape((2, -1))
+        assert (blocked[:, z > 1.3001] == 0.0).all()
+        assert (blocked[:, z < 1.299] != 0.0).all()
