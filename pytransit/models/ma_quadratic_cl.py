@@ -31,14 +31,15 @@ from typing import Union, Optional
 
 import numpy as np
 import pyopencl as cl
+from meepmeep.backends.opencl import build_options, read_kernel_source
 
 
-from numpy import array, uint32, float32, int32, asarray, zeros, ones, unique, atleast_1d, atleast_2d, squeeze, ndarray, empty, \
+from numpy import array, uint32, int32, asarray, zeros, ones, unique, atleast_1d, atleast_2d, squeeze, ndarray, empty, \
     concatenate
 
 from .numba.ma_quadratic_nb import calculate_interpolation_tables
 from ._deprecation import deprecated_evaluation_method
-from .opencltransitmodel import OpenCLTransitModel, build_program
+from .opencltransitmodel import OpenCLTransitModel, build_program, dtype_for_precision
 
 
 class QuadraticModelCL(OpenCLTransitModel):
@@ -51,13 +52,17 @@ class QuadraticModelCL(OpenCLTransitModel):
 
     Notes
     ----
-    - All the calculations are done in **single precision**. This can affect the results when modelling extremely shallow
-      transits, and will certainly affect the model if the times are given in JD. The times should be given relative to
-      some constant epoch that maximises the precision (see `pytransit.lpf.lpf.BaseLPF` for an example).
+    - The calculations are done in **single precision** by default. This can affect the results when modelling extremely
+      shallow transits, and will certainly affect the model if the times are given in JD. The times should be given
+      relative to some constant epoch that maximises the precision (see `pytransit.lpf.lpf.BaseLPF` for an example), or
+      the model created with ``precision='double'``.
+    - The model is interpolated from precomputed tables, which limits its accuracy to a few ppm with the default single
+      precision table size and to about 0.5 ppm with the default double precision one.
 
     """
 
-    def __init__(self, klims: tuple = (0.05, 0.25), nk: int = 256, nz: int = 256, cl_ctx=None, cl_queue=None) -> None:
+    def __init__(self, klims: tuple = (0.05, 0.25), nk: Optional[int] = None, nz: Optional[int] = None, cl_ctx=None, cl_queue=None,
+                 precision: str = 'single') -> None:
         """Transit model with quadratic limb darkening (Mandel & Agol, ApJ 580, L171-L175, 2002).
 
         Parameters
@@ -65,13 +70,19 @@ class QuadraticModelCL(OpenCLTransitModel):
         klims : tuple, optional
             Radius ratio limits (kmin, kmax) for the interpolated model.
         nk : int, optional
-            Radius ratio grid size for the interpolated model.
+            Radius ratio grid size for the interpolated model. Defaults to 256 in single and to 1024 in
+            double precision, where the interpolation limits the accuracy of the model.
         nz : int, optional
-            Normalized distance grid size for the interpolated model.
+            Normalized distance grid size for the interpolated model. Defaults as `nk`.
         cl_ctx: optional
             OpenCL context.
         cl_queue: optional
             OpenCL queue
+        precision : str, optional
+            Device floating point type, ``'single'`` (the default) or ``'double'``. Double precision
+            needs a device that supports `cl_khr_fp64`, and is considerably slower than single
+            precision on most consumer GPUs. It also changes the dtype of the returned flux to
+            float64. The precision is fixed for the lifetime of the model.
 
         """
         super().__init__()
@@ -79,7 +90,14 @@ class QuadraticModelCL(OpenCLTransitModel):
         self.ctx = cl_ctx or cl.create_some_context()
         self.queue = cl_queue or cl.CommandQueue(self.ctx)
 
-        self.ed,self.le,self.ld,self.kt,self.zt = map(lambda a: np.array(a,dtype=float32,order='C'),
+        # The kernel's floating point type is a build option, so the precision is fixed for the
+        # lifetime of the model. It also sets the dtype of every host array and the returned flux.
+        self.precision = precision
+        self.dtype = dtype_for_precision(self.ctx, precision)
+
+        nk = nk or (1024 if precision == 'double' else 256)
+        nz = nz or (1024 if precision == 'double' else 256)
+        self.ed,self.le,self.ld,self.kt,self.zt = map(lambda a: np.array(a,dtype=self.dtype,order='C'),
                                                       calculate_interpolation_tables(klims[0],klims[1],nk,nz))
         self.klims = klims
         self.nk    = int32(nk)
@@ -88,9 +106,9 @@ class QuadraticModelCL(OpenCLTransitModel):
         self.npb   = 0
         self.u     = np.array([])
         self.f     = None
-        self.k0, self.k1 = map(float32, self.kt[[0,-1]])
-        self.dk = float32(self.kt[1]-self.kt[0])
-        self.dz = float32(self.zt[1]-self.zt[0])
+        self.k0, self.k1 = map(self.dtype, self.kt[[0,-1]])
+        self.dk = self.dtype(self.kt[1]-self.kt[0])
+        self.dz = self.dtype(self.zt[1]-self.zt[0])
         self.pv = array([])
 
         mf = cl.mem_flags
@@ -124,7 +142,7 @@ class QuadraticModelCL(OpenCLTransitModel):
         opencl_pkg = files('pytransit.models.opencl')
         orbits_src = opencl_pkg.joinpath('orbits.cl').read_text()
         model_src = opencl_pkg.joinpath('ma_quadratic.cl').read_text()
-        self.prg = build_program(self.ctx, orbits_src + model_src)
+        self.prg = build_program(self.ctx, read_kernel_source('common.cl') + orbits_src + model_src, build_options(precision))
 
     def evaluate(self, k: Union[float, ndarray], ldc: ndarray, t0: Union[float, ndarray], p: Union[float, ndarray],
                  a: Union[float, ndarray], i: Union[float, ndarray], e: Union[float, ndarray] = None,
@@ -176,7 +194,7 @@ class QuadraticModelCL(OpenCLTransitModel):
         if e is None:
             e, w = 0.0, 0.0
 
-        pvp = empty((npv, nk + 6), dtype=float32)
+        pvp = empty((npv, nk + 6), dtype=self.dtype)
         pvp[:, :nk] = k
         pvp[:, nk] = t0
         pvp[:, nk + 1] = p
@@ -185,7 +203,7 @@ class QuadraticModelCL(OpenCLTransitModel):
         pvp[:, nk + 4] = e
         pvp[:, nk + 5] = w
 
-        ldc = atleast_2d(ldc).astype(float32)
+        ldc = atleast_2d(ldc).astype(self.dtype)
         self.npv = uint32(pvp.shape[0])
         self.spv = uint32(pvp.shape[1])
 
@@ -203,16 +221,16 @@ class QuadraticModelCL(OpenCLTransitModel):
                 self._b_p.release()
                 self._b_vajs.release()
 
-            self.pv = zeros(pvp.shape, float32)
-            self.u = zeros((self.npv, 2 * self.npb), float32)
-            self.f = zeros((self.npv, self.nptb), float32)
-            self.vajs = zeros((self.npv, 9), float32)
+            self.pv = zeros(pvp.shape, self.dtype)
+            self.u = zeros((self.npv, 2 * self.npb), self.dtype)
+            self.f = zeros((self.npv, self.nptb), self.dtype)
+            self.vajs = zeros((self.npv, 9), self.dtype)
 
             mf = cl.mem_flags
             self._b_f = cl.Buffer(self.ctx, mf.WRITE_ONLY, self.time.nbytes * self.npv)
             self._b_u = cl.Buffer(self.ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=self.u)
             self._b_p = cl.Buffer(self.ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=self.pv)
-            self._b_vajs = cl.Buffer(self.ctx, mf.READ_WRITE, float32().nbytes*self.npv*9)
+            self._b_vajs = cl.Buffer(self.ctx, mf.READ_WRITE, self.dtype().nbytes*self.npv*9)
 
         # Copy the limb darkening coefficient array to the GPU
         cl.enqueue_copy(self.queue, self._b_u, ldc)
@@ -264,9 +282,9 @@ class QuadraticModelCL(OpenCLTransitModel):
             Modelled flux as a 1D ndarray.
         """
         if isinstance(k, float):
-            pv = array([[k, t0, p, a, i, e, w]], float32)
+            pv = array([[k, t0, p, a, i, e, w]], self.dtype)
         else:
-            pv = concatenate([k, [t0, p, a, i, e, w]]).astype(float32)
+            pv = concatenate([k, [t0, p, a, i, e, w]]).astype(self.dtype)
         return self._evaluate_pv(pv, ldc, copy)
 
     @deprecated_evaluation_method()
@@ -299,7 +317,7 @@ class QuadraticModelCL(OpenCLTransitModel):
         # Implementation shared with the supported `evaluate` method, so that calling
         # `evaluate` does not raise the deprecation warning.
         pvp = atleast_2d(pvp)
-        ldc = atleast_2d(ldc).astype(float32)
+        ldc = atleast_2d(ldc).astype(self.dtype)
         self.npv = uint32(pvp.shape[0])
         self.spv = uint32(pvp.shape[1])
 
@@ -317,16 +335,16 @@ class QuadraticModelCL(OpenCLTransitModel):
                 self._b_p.release()
                 self._b_vajs.release()
 
-            self.pv = zeros(pvp.shape, float32)
-            self.u = zeros((self.npv, 2 * self.npb), float32)
-            self.f = zeros((self.npv, self.nptb), float32)
-            self.vajs = zeros((self.npv, 9), float32)
+            self.pv = zeros(pvp.shape, self.dtype)
+            self.u = zeros((self.npv, 2 * self.npb), self.dtype)
+            self.f = zeros((self.npv, self.nptb), self.dtype)
+            self.vajs = zeros((self.npv, 9), self.dtype)
 
             mf = cl.mem_flags
             self._b_f = cl.Buffer(self.ctx, mf.WRITE_ONLY, self.time.nbytes * self.npv)
             self._b_u = cl.Buffer(self.ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=self.u)
             self._b_p = cl.Buffer(self.ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=self.pv)
-            self._b_vajs = cl.Buffer(self.ctx, mf.READ_WRITE, float32().nbytes*self.npv*9)
+            self._b_vajs = cl.Buffer(self.ctx, mf.READ_WRITE, self.dtype().nbytes*self.npv*9)
 
         # Copy the limb darkening coefficient array to the GPU
         cl.enqueue_copy(self.queue, self._b_u, ldc)
@@ -380,7 +398,7 @@ class QuadraticModelCL(OpenCLTransitModel):
             Modelled flux with a shape ``(npv, npt)``.
         """
         pvp = atleast_2d(pvp)
-        ldc = atleast_2d(ldc).astype(float32)
+        ldc = atleast_2d(ldc).astype(self.dtype)
         self.npv = uint32(pvp.shape[0])
         self.spv = uint32(pvp.shape[1])
 
@@ -394,9 +412,9 @@ class QuadraticModelCL(OpenCLTransitModel):
                 self._b_u.release()
                 self._b_p.release()
 
-            self.pv = zeros(pvp.shape, float32)
-            self.u  = zeros((self.npv, 2*self.npb), float32)
-            self.f  = zeros((self.npv, self.time.size), float32)
+            self.pv = zeros(pvp.shape, self.dtype)
+            self.u  = zeros((self.npv, 2*self.npb), self.dtype)
+            self.f  = zeros((self.npv, self.time.size), self.dtype)
 
             mf = cl.mem_flags
             self._b_f   = cl.Buffer(self.ctx, mf.WRITE_ONLY, self.time.nbytes * self.npv)

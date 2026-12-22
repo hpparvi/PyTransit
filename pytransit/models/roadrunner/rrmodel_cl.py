@@ -29,7 +29,7 @@ from ..limb_darkening import (ld_uniform, ldi_uniform, ld_linear, ldi_linear, ld
                               ld_square_root, ldi_square_root, ld_logarithmic, ldi_logarithmic,
                               ld_exponential, ldi_exponential, ld_power_2, ldi_power_2, ld_power_2_pm, ldi_power_2_pm,
                               evaluate_ld, evaluate_ldi, check_ld_function)
-from ..opencltransitmodel import OpenCLTransitModel, build_program
+from ..opencltransitmodel import OpenCLTransitModel, build_program, dtype_for_precision
 from .._deprecation import deprecated_evaluation_method
 from numba import njit
 from meepmeep.backends.numba.point2d import solve2d, bounding_box
@@ -64,20 +64,6 @@ def _expansion_arrays(valid, p, a, i, e, w, kmax, exptimes):
     return xyc, bbs
 
 
-def _dtype_for_precision(ctx, precision: str):
-    """Map a precision name to a NumPy dtype, checking that the device supports it."""
-    if precision == 'double':
-        for device in ctx.devices:
-            if not device.double_fp_config:
-                raise RuntimeError(f"The OpenCL device '{device.name}' does not support double "
-                                   f"precision (cl_khr_fp64). Use precision='single' instead.")
-        return float64
-    elif precision == 'single':
-        return float32
-    else:
-        raise ValueError(f"Unknown precision '{precision}', expected 'single' or 'double'.")
-
-
 class RoadRunnerModelCL(OpenCLTransitModel):
     """OpenCL implementation of the RoadRunner transit model (Parviainen, MNRAS 499, 1633, 2020).
 
@@ -89,7 +75,8 @@ class RoadRunnerModelCL(OpenCLTransitModel):
     cubic lookup during the evaluation. Any radially symmetric limb darkening model the Numba
     model accepts works here as well.
 
-    The model computes in single precision; see :doc:`/guide/opencl` for what that implies.
+    The model computes in single precision by default, and in double precision when created with
+    ``precision='double'``; see :doc:`/guide/opencl` for what the choice implies.
 
     This class is not exported at the package top level; import it from its module::
 
@@ -165,7 +152,7 @@ class RoadRunnerModelCL(OpenCLTransitModel):
         # lifetime of the model: changing it would mean rebuilding the program and rebinding the
         # kernels. It also sets the dtype of every host array and of the returned flux.
         self.precision = precision
-        self.dtype = _dtype_for_precision(self.ctx, precision)
+        self.dtype = dtype_for_precision(self.ctx, precision)
 
         self.splimit = small_planet_limit
 

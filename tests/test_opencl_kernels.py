@@ -33,11 +33,12 @@ import pytransit.models.ma_uniform_cl as ma_uniform_cl          # noqa: E402
 import pytransit.models.roadrunner.rrmodel_cl as rrmodel_cl     # noqa: E402
 
 MODULES = {
-    'quadratic': (ma_quadratic_cl, ma_quadratic_cl.QuadraticModelCL, {}),
-    'qpower2': (qpower2_cl, qpower2_cl.QPower2ModelCL, {}),
-    'uniform': (ma_uniform_cl, ma_uniform_cl.UniformModelCL, {}),
-    'roadrunner-single': (rrmodel_cl, rrmodel_cl.RoadRunnerModelCL, {'precision': 'single'}),
-    'roadrunner-double': (rrmodel_cl, rrmodel_cl.RoadRunnerModelCL, {'precision': 'double'}),
+    f'{name}-{precision}': (module, model, {'precision': precision})
+    for name, module, model in (('quadratic', ma_quadratic_cl, ma_quadratic_cl.QuadraticModelCL),
+                                ('qpower2', qpower2_cl, qpower2_cl.QPower2ModelCL),
+                                ('uniform', ma_uniform_cl, ma_uniform_cl.UniformModelCL),
+                                ('roadrunner', rrmodel_cl, rrmodel_cl.RoadRunnerModelCL))
+    for precision in ('single', 'double')
 }
 
 
@@ -56,7 +57,7 @@ def test_kernels_build_without_compiler_output(clenv, tmp_path, monkeypatch, lab
     ctx, queue = clenv
     module, model_cls, kwargs = MODULES[label]
 
-    if label == 'roadrunner-double' and not all(d.double_fp_config for d in ctx.devices):
+    if kwargs['precision'] == 'double' and not all(d.double_fp_config for d in ctx.devices):
         pytest.skip('The OpenCL device does not support double precision (cl_khr_fp64).')
 
     logs = []

@@ -5,6 +5,8 @@
 ### Added
 
 - `AsymmetricLimbModel`, a RoadRunner-type transit model for a planet with different morning and evening limb radii.
+- `precision` argument to `QuadraticModelCL`, `UniformModelCL`, and `QPower2ModelCL`, which selects between single
+  (the default) and double precision as in `RoadRunnerModelCL`.
 
 ### Fixed
 
@@ -17,6 +19,10 @@
   `RoadRunnerModelCL` returning NaN for radius ratios of about 1e-4 and below.
 - `RoadRunnerModel`, `OblatePlanetModel`, and `TSModel` raise a `ValueError` for orbital parameter arrays whose size
   does not match the number of parameter vectors, instead of reading past their ends.
+- `QPower2ModelCL` errors of up to hundreds of ppm, and `QuadraticModelCL` and `UniformModelCL` errors of tens of ppm,
+  for eccentric orbits.
+- `QPower2ModelCL` giving wrong fluxes next to the last contact.
+- `UniformModelCL` errors of up to 500 ppm for radius ratios within 0.001 of 0.5.
 
 ## [2.14.0] - 2026-12-21
 

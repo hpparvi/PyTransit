@@ -17,14 +17,15 @@ from typing import Optional, Union
 
 import numpy as np
 import pyopencl as cl
+from meepmeep.backends.opencl import build_options, read_kernel_source
 from os.path import dirname, join
 
 
-from numpy import array, uint32, float32, int32, asarray, zeros, ones, unique, atleast_1d, atleast_2d, squeeze, ndarray, \
+from numpy import array, uint32, int32, asarray, zeros, ones, unique, atleast_1d, atleast_2d, squeeze, ndarray, \
     concatenate, empty
 
 from ._deprecation import deprecated_evaluation_method
-from .opencltransitmodel import OpenCLTransitModel, build_program
+from .opencltransitmodel import OpenCLTransitModel, build_program, dtype_for_precision
 
 
 class QPower2ModelCL(OpenCLTransitModel):
@@ -34,14 +35,31 @@ class QPower2ModelCL(OpenCLTransitModel):
     :class:`~pytransit.models.qpower2.QPower2Model` for the model itself, and the OpenCL section
     of the user guide for how the OpenCL models differ from their Numba counterparts.
     """
-    """
-    """
 
-    def __init__(self, cl_ctx=None, cl_queue=None) -> None:
+    def __init__(self, cl_ctx=None, cl_queue=None, precision: str = 'single') -> None:
+        """Transit model with power-2 limb darkening.
+
+        Parameters
+        ----------
+        cl_ctx: optional
+            OpenCL context.
+        cl_queue: optional
+            OpenCL queue.
+        precision : str, optional
+            Device floating point type, ``'single'`` (the default) or ``'double'``. Double precision
+            needs a device that supports `cl_khr_fp64`, and is considerably slower than single
+            precision on most consumer GPUs. It also changes the dtype of the returned flux to
+            float64. The precision is fixed for the lifetime of the model.
+        """
         super().__init__()
 
         self.ctx = cl_ctx or cl.create_some_context()
         self.queue = cl_queue or cl.CommandQueue(self.ctx)
+
+        # The kernel's floating point type is a build option, so the precision is fixed for the
+        # lifetime of the model. It also sets the dtype of every host array and the returned flux.
+        self.precision = precision
+        self.dtype = dtype_for_precision(self.ctx, precision)
 
         self.nptb  = 0
         self.npb   = 0
@@ -67,7 +85,8 @@ class QPower2ModelCL(OpenCLTransitModel):
         self._time_id = None   # Time array ID
 
         with open(join(dirname(__file__), 'opencl', 'qpower2.cl')) as f:
-            self.prg = build_program(self.ctx, f.read())
+            source = read_kernel_source('common.cl') + f.read()
+        self.prg = build_program(self.ctx, source, build_options(precision))
 
 
     def evaluate(self, k: Union[float, ndarray], ldc: ndarray, t0: Union[float, ndarray], p: Union[float, ndarray],
@@ -118,7 +137,7 @@ class QPower2ModelCL(OpenCLTransitModel):
         if e is None:
             e, w = 0.0, 0.0
 
-        pvp = empty((npv, nk + 6), dtype=float32)
+        pvp = empty((npv, nk + 6), dtype=self.dtype)
         pvp[:, :nk] = k
         pvp[:, nk] = t0
         pvp[:, nk + 1] = p
@@ -127,7 +146,7 @@ class QPower2ModelCL(OpenCLTransitModel):
         pvp[:, nk + 4] = e
         pvp[:, nk + 5] = w
 
-        ldc = atleast_2d(ldc).astype(float32)
+        ldc = atleast_2d(ldc).astype(self.dtype)
         self.npv = uint32(pvp.shape[0])
         self.spv = uint32(pvp.shape[1])
 
@@ -141,9 +160,9 @@ class QPower2ModelCL(OpenCLTransitModel):
                 self._b_u.release()
                 self._b_p.release()
 
-            self.pv = zeros(pvp.shape, float32)
-            self.u = zeros((self.npv, 2 * self.npb), float32)
-            self.f = zeros((self.npv, self.nptb), float32)
+            self.pv = zeros(pvp.shape, self.dtype)
+            self.u = zeros((self.npv, 2 * self.npb), self.dtype)
+            self.f = zeros((self.npv, self.nptb), self.dtype)
 
             mf = cl.mem_flags
             self._b_f = cl.Buffer(self.ctx, mf.WRITE_ONLY, self.time.nbytes * self.npv)
@@ -202,11 +221,11 @@ class QPower2ModelCL(OpenCLTransitModel):
            ndarray
                Modelled flux as a 1D ndarray.
            """
-        ldc = asarray(ldc, float32)
+        ldc = asarray(ldc, self.dtype)
         if isinstance(k, float):
-            pv = array([[k, t0, p, a, i, e, w]], float32)
+            pv = array([[k, t0, p, a, i, e, w]], self.dtype)
         else:
-            pv = concatenate([k, [t0, p, a, i, e, w]]).astype(float32)
+            pv = concatenate([k, [t0, p, a, i, e, w]]).astype(self.dtype)
         return self._evaluate_pv(pv, ldc, copy)
 
     @deprecated_evaluation_method()
@@ -236,7 +255,7 @@ class QPower2ModelCL(OpenCLTransitModel):
         # Implementation shared with the supported `evaluate` method, so that calling
         # `evaluate` does not raise the deprecation warning.
         pvp = atleast_2d(pvp)
-        ldc = atleast_2d(ldc).astype(float32)
+        ldc = atleast_2d(ldc).astype(self.dtype)
         self.npv = uint32(pvp.shape[0])
         self.spv = uint32(pvp.shape[1])
 
@@ -250,9 +269,9 @@ class QPower2ModelCL(OpenCLTransitModel):
                 self._b_u.release()
                 self._b_p.release()
 
-            self.pv = zeros(pvp.shape, float32)
-            self.u = zeros((self.npv, 2 * self.npb), float32)
-            self.f = zeros((self.npv, self.nptb), float32)
+            self.pv = zeros(pvp.shape, self.dtype)
+            self.u = zeros((self.npv, 2 * self.npb), self.dtype)
+            self.f = zeros((self.npv, self.nptb), self.dtype)
 
             mf = cl.mem_flags
             self._b_f = cl.Buffer(self.ctx, mf.WRITE_ONLY, self.time.nbytes * self.npv)

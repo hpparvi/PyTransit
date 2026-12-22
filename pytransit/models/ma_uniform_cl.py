@@ -35,10 +35,10 @@ from importlib.resources import files
 from typing import Union, Optional
 
 import pyopencl as cl
-from numpy import array, uint32, float32, asarray, zeros, ones, unique, atleast_1d, atleast_2d, squeeze, ndarray, empty, concatenate
+from meepmeep.backends.opencl import build_options, read_kernel_source
+from numpy import array, uint32, asarray, zeros, ones, unique, atleast_1d, atleast_2d, squeeze, ndarray, empty, concatenate
 from ._deprecation import deprecated_evaluation_method
-from .opencltransitmodel import OpenCLTransitModel, build_program
-from ..orbits.taylor_z import vajs_from_paiew_v
+from .opencltransitmodel import OpenCLTransitModel, build_program, dtype_for_precision
 
 
 
@@ -46,13 +46,32 @@ class UniformModelCL(OpenCLTransitModel):
     """Exoplanet transit over a uniform disk (Mandel & Agol, ApJ 580, L171-L175 2002).
     """
 
-    def __init__(self, cl_ctx=None, cl_queue=None) -> None:
+    def __init__(self, cl_ctx=None, cl_queue=None, precision: str = 'single') -> None:
+        """Transit model for a uniform stellar disk.
+
+        Parameters
+        ----------
+        cl_ctx: optional
+            OpenCL context.
+        cl_queue: optional
+            OpenCL queue.
+        precision : str, optional
+            Device floating point type, ``'single'`` (the default) or ``'double'``. Double precision
+            needs a device that supports `cl_khr_fp64`, and is considerably slower than single
+            precision on most consumer GPUs. It also changes the dtype of the returned flux to
+            float64. The precision is fixed for the lifetime of the model.
+        """
         super().__init__()
 
         # Initialize the OpenCL context and queue
         # ---------------------------------------
         self.ctx = cl_ctx or cl.create_some_context()
         self.queue = cl_queue or cl.CommandQueue(self.ctx)
+
+        # The kernel's floating point type is a build option, so the precision is fixed for the
+        # lifetime of the model. It also sets the dtype of every host array and the returned flux.
+        self.precision = precision
+        self.dtype = dtype_for_precision(self.ctx, precision)
 
         # Declare stuff
         # -------------
@@ -83,7 +102,7 @@ class UniformModelCL(OpenCLTransitModel):
         opencl_pkg = files('pytransit.models.opencl')
         orbits_src = opencl_pkg.joinpath('orbits.cl').read_text()
         model_src = opencl_pkg.joinpath('ma_uniform.cl').read_text()
-        self.prg = build_program(self.ctx, orbits_src + model_src)
+        self.prg = build_program(self.ctx, read_kernel_source('common.cl') + orbits_src + model_src, build_options(precision))
 
 
     def evaluate(self, k: Union[float, ndarray], t0: Union[float, ndarray], p: Union[float, ndarray],
@@ -132,7 +151,7 @@ class UniformModelCL(OpenCLTransitModel):
         if e is None:
             e, w = 0.0, 0.0
 
-        pvp = empty((npv, nk + 6), dtype=float32)
+        pvp = empty((npv, nk + 6), dtype=self.dtype)
         pvp[:, :nk] = k
         pvp[:, nk] = t0
         pvp[:, nk + 1] = p
@@ -175,9 +194,9 @@ class UniformModelCL(OpenCLTransitModel):
           Modelled flux as a 1D ndarray.
         """
         if isinstance(k, float):
-            pv = array([[k, t0, p, a, i, e, w]], float32)
+            pv = array([[k, t0, p, a, i, e, w]], self.dtype)
         else:
-            pv = concatenate([k, [t0, p, a, i, e, w]]).astype(float32)
+            pv = concatenate([k, [t0, p, a, i, e, w]]).astype(self.dtype)
         return self._evaluate_pv(pv, copy)
 
     @deprecated_evaluation_method()
@@ -219,14 +238,14 @@ class UniformModelCL(OpenCLTransitModel):
                 self._b_pv.release()
                 self._b_vajs.release()
 
-            self.pv = zeros(pvp.shape, float32)
-            self.flux = zeros((self.npv, self.nptb), float32)
-            self.vajs = zeros((self.npv, 9), float32)
+            self.pv = zeros(pvp.shape, self.dtype)
+            self.flux = zeros((self.npv, self.nptb), self.dtype)
+            self.vajs = zeros((self.npv, 9), self.dtype)
 
             mf = cl.mem_flags
             self._b_flux = cl.Buffer(self.ctx, mf.WRITE_ONLY, self.time.nbytes * self.npv)
             self._b_pv = cl.Buffer(self.ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=self.pv)
-            self._b_vajs = cl.Buffer(self.ctx, mf.READ_WRITE, float32().nbytes*self.npv*9)
+            self._b_vajs = cl.Buffer(self.ctx, mf.READ_WRITE, self.dtype().nbytes*self.npv*9)
 
         self.pv[:] = pvp
         cl.enqueue_copy(self.queue, self._b_pv, self.pv)

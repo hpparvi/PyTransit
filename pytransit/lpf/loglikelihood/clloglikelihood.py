@@ -40,6 +40,11 @@ def psum2d(a):
 class CLLogLikelihood:
     def __init__(self, lpf, name: str = 'wn', noise_ids=None, sigma=None,
                  cl_ctx = None, cl_queue=None, cl_lnl_chunks: int = 1):
+        # The likelihood kernels read the model fluxes directly from the device as single precision.
+        if getattr(lpf.tm, 'precision', 'single') != 'single':
+            raise ValueError("CLLogLikelihood supports only single precision transit models. Create the transit "
+                             "model with precision='single'.")
+
         self.name = name
         self.lpf = lpf
         self.cl_ctx = cl_ctx or self.lpf.tm.ctx

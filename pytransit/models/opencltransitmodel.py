@@ -18,12 +18,26 @@ from typing import List, Optional, Union
 from warnings import catch_warnings, simplefilter
 
 import pyopencl as cl
-from numpy import asarray, atleast_1d, float32, ndarray, uint32
+from numpy import asarray, atleast_1d, float32, float64, ndarray, uint32
 from pyopencl import CompilerWarning
 
 from .transitmodel import TransitModel
 
-__all__ = ['OpenCLTransitModel', 'build_program']
+__all__ = ['OpenCLTransitModel', 'build_program', 'dtype_for_precision']
+
+
+def dtype_for_precision(ctx, precision: str):
+    """Map a precision name to a NumPy dtype, checking that the device supports it."""
+    if precision == 'double':
+        for device in ctx.devices:
+            if not device.double_fp_config:
+                raise RuntimeError(f"The OpenCL device '{device.name}' does not support double "
+                                   f"precision (cl_khr_fp64). Use precision='single' instead.")
+        return float64
+    elif precision == 'single':
+        return float32
+    else:
+        raise ValueError(f"Unknown precision '{precision}', expected 'single' or 'double'.")
 
 
 def build_program(ctx, source: str, options: str = '', cache_dir=None) -> cl.Program:
@@ -55,8 +69,9 @@ class OpenCLTransitModel(TransitModel):
     ended up validating the light curve and passband indices at all.
     """
 
-    # The device floating point type of the time and the exposure times. A model that offers a
-    # choice of precision overrides it per instance.
+    # The device floating point type and its name. The models set them per instance from their
+    # `precision` argument.
+    precision = 'single'
     dtype = float32
 
     # The buffers holding the data. Declared here so that `set_data` can release them on a

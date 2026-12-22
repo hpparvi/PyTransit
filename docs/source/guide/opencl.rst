@@ -97,13 +97,32 @@ Differences from the CPU models
 
 .. warning::
 
-    **The OpenCL models compute in single precision.** This is the most important practical
-    difference. It can affect extremely shallow transits, and it will certainly corrupt the model
-    if the times are given as raw Julian dates: a JD near 2 460 000 has no single-precision
-    precision left for the fraction of a day where the transit lives.
+    **The OpenCL models compute in single precision by default.** This is the most important
+    practical difference. It can affect extremely shallow transits, and it will certainly corrupt
+    the model if the times are given as raw Julian dates: a JD near 2 460 000 has no
+    single-precision precision left for the fraction of a day where the transit lives.
 
     Always subtract a constant epoch from the times before handing them to an OpenCL model, for
     example ``time - floor(time.mean())``.
+
+Every OpenCL model can also compute in double precision:
+
+.. code-block:: python
+
+    tm = QuadraticModelCL(precision='double')
+
+The model then returns the fluxes as ``float64`` and agrees with its CPU counterpart to better
+than 1 ppm on ordinary orbits. The device has to support double precision, and creating the model raises
+a ``RuntimeError`` if it does not. Most consumer GPUs do double precision arithmetic many times
+slower than single precision, so check that the accuracy is worth the cost. Some details to be
+aware of:
+
+- On wide orbits, the errors of the single precision `QuadraticModelCL` and `UniformModelCL` can
+  reach hundreds of ppm, because the orbit is lost to rounding. Double precision removes these
+  errors.
+- `QuadraticModelCL` interpolates its fluxes from tables, which limits its double precision accuracy
+  to about 0.5 ppm. Increase ``nk`` and ``nz`` for more.
+- The OpenCL log likelihood, `CLLogLikelihood`, supports only single precision models.
 
 Other differences to be aware of:
 

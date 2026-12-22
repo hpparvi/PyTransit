@@ -6,8 +6,8 @@ CPU models, and when the GPU is worth it.
 
 .. warning::
 
-    The OpenCL models compute in **single precision**. Always subtract a constant epoch from the
-    times before passing them to one.
+    The OpenCL models compute in **single precision** by default. Always subtract a constant epoch
+    from the times before passing them to one, or create the model with ``precision='double'``.
 
 Uniform model
 -------------
