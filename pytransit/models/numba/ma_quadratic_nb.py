@@ -13,6 +13,7 @@
 #
 #  You should have received a copy of the GNU General Public License
 #  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+from math import isfinite
 from typing import Tuple
 
 from numba import njit, prange, get_num_threads
@@ -20,6 +21,8 @@ from numpy import pi, sqrt, arccos, abs, zeros, linspace, array, atleast_2d, flo
     any, full
 
 from meepmeep.backends.numba.point2d import solve2d, sep_c, bounding_box
+
+from .validity import all_finite, valid_orbit
 
 HALF_PI = 0.5 * pi
 INV_PI = 1 / pi
@@ -484,7 +487,7 @@ def quadratic_model_v(t, k, t0, p, a, i, e, w, ldc, lcids, pbids, epids, nsample
             flux[ipv, :] = inf
             continue
 
-        if any(isnan(k[ipv])) or isnan(p[ipv]) or isnan(a[ipv]) or isnan(i[ipv]) or isnan(e[ipv]) or isnan(w[ipv]):
+        if not (valid_orbit(p[ipv], a[ipv], i[ipv], e[ipv], w[ipv]) and all_finite(k[ipv])):
             flux[ipv, :] = inf
             continue
 
@@ -499,6 +502,10 @@ def quadratic_model_v(t, k, t0, p, a, i, e, w, ldc, lcids, pbids, epids, nsample
         for j in range(npt):
             ilc = lcids[j]
             iep = epids[ilc]
+
+            if not isfinite(t0[ipv, iep]):
+                flux[ipv, j] = inf
+                continue
 
             epoch = floor((t[j] - t0[ipv, iep] + 0.5 * p[ipv]) * inv_p)
             tc = t[j] - (t0[ipv, iep] + epoch * p[ipv])
@@ -624,8 +631,8 @@ def _create_quadratic_model_s(parallel: bool, serial_model=None):
         npt = t.size
         check_quadratic_arguments(ldc, t0, epids, npb)
 
-        # A NaN orbital parameter cannot be solved for an orbit, and the table covers only its radius ratios.
-        if isnan(p) or isnan(a) or isnan(i) or isnan(e) or isnan(w) or (interpolate and outside_table(k, kt)):
+        # An invalid orbit cannot be solved, and the table covers only its radius ratios.
+        if not (valid_orbit(p, a, i, e, w) and all_finite(k)) or (interpolate and outside_table(k, kt)):
             return infinite_flux(npt)
 
         c = solve2d(0.0, p, a, i, e, w)
@@ -653,6 +660,10 @@ def _create_quadratic_model_s(parallel: bool, serial_model=None):
                     ilc = lcids[j]
                     iep = epids[ilc]
 
+                    if not isfinite(t0[iep]):
+                        flux[j] = inf
+                        continue
+
                     epoch = floor((t[j] - t0[iep] + 0.5 * p) * inv_p)
                     tc = t[j] - (t0[iep] + epoch * p)
                     if not (bt1 <= tc <= bt4):
@@ -666,7 +677,7 @@ def _create_quadratic_model_s(parallel: bool, serial_model=None):
                             _k = k[ipb]
 
                         cle, cld, ced = cf[ipb, 0], cf[ipb, 1], cf[ipb, 2]
-                        if isnan(_k) or isnan(cle):
+                        if isnan(cle):
                             flux[j] = inf
 
                         elif nsamples[ilc] == 1 and not interpolate:

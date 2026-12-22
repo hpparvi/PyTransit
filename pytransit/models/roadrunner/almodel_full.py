@@ -5,9 +5,9 @@ from numpy.polynomial import Polynomial
 from numpy.polynomial.chebyshev import chebpts1
 from scipy.special import roots_legendre
 
+from ..numba.validity import valid_epochs, valid_orbit
 from .common import (cubic_coefficients_into, g_nodes, ldm_lookup, ldm_lookup_full, ldm_nodes, ldm_table,
-                     split_cubic_coefficients, split_point, table_sizes, valid_epochs, valid_orbit,
-                     valid_radius_ratios)
+                     split_cubic_coefficients, split_point, table_sizes, valid_radius_ratios)
 from .common import circle_circle_intersection_area_kite as ccia
 
 # ----------------------------------------------------------------------------------------------

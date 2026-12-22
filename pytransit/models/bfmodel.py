@@ -16,16 +16,17 @@
 
 """A brute-force transit model by direct numerical integration, for testing the other models."""
 
-from math import asin, cos, sin, sqrt, floor
+from math import asin, cos, floor, isfinite, nan, sin, sqrt
 from typing import Callable, Optional, Union, Literal
 
-from numpy import ndarray, array, asarray, atleast_1d, atleast_2d, zeros, ones, arange, pi, linspace
+from numpy import ndarray, array, asarray, atleast_1d, atleast_2d, full, zeros, ones, arange, pi, linspace
 from scipy.integrate import quad
 from scipy.optimize import brentq
 
 from meepmeep.backends.numba.newton.newton import xyz_newton_v
 from meepmeep.backends.numba.point2d import solve2d, pos_c
 
+from .numba.validity import valid_parameters
 from .transitmodel import TransitModel
 
 __all__ = ['BFModel']
@@ -315,6 +316,8 @@ class BFModel(TransitModel):
             raise ValueError(f"Give either one radius ratio or one per passband ({self.npb}).")
         if ldc.shape[0] not in (1, self.npb):
             raise ValueError(f"Give the limb darkening parameters either once or once per passband ({self.npb}).")
+        if not (valid_parameters(k, t0, p, a, i, e, w) and all(isfinite(v) for v in (f, alpha, fstar, astar))):
+            return full(self.npt, nan)
 
         totals = [self._total_flux(ldc[min(ipb, ldc.shape[0] - 1)], fstar, astar) for ipb in range(self.npb)]
 

@@ -575,30 +575,27 @@ def oblate_model_s(t, k, t0, p, a, aa, i, e, w, ldc,
             else:
                 _k = k[ipb]
 
-            if isnan(_k) or isnan(a):
-                flux[j] = inf
-            else:
-                for isample in range(1, nsamples[ilc] + 1):
-                    time_offset = exptimes[ilc] * ((isample - 0.5) / nsamples[ilc] - 0.5)
+            for isample in range(1, nsamples[ilc] + 1):
+                time_offset = exptimes[ilc] * ((isample - 0.5) / nsamples[ilc] - 0.5)
 
-                    to = tc + time_offset
-                    it = int(floor((to - tp[0]) / dtp))
-                    if it < 0:
-                        it = 0
-                        at = 0.0
-                    elif it > lp.shape[1] - 2:
-                        it = lp.shape[1] - 2
-                        at = 1.0
-                    else:
-                        at = (to - tp[it]) / dtp
-                    ml = (1.0 - at) * lp[ipb, it] + at * lp[ipb, it + 1]
+                to = tc + time_offset
+                it = int(floor((to - tp[0]) / dtp))
+                if it < 0:
+                    it = 0
+                    at = 0.0
+                elif it > lp.shape[1] - 2:
+                    it = lp.shape[1] - 2
+                    at = 1.0
+                else:
+                    at = (to - tp[it]) / dtp
+                ml = (1.0 - at) * lp[ipb, it] + at * lp[ipb, it + 1]
 
-                    x, y = xy_taylor_st(to, sa, ca, c)
+                x, y = xy_taylor_st(to, sa, ca, c)
 
-                    ia = star_planet_overlap(x, y, _k, feff)
-                    flux[j] += (istar[ipb] - ml * ia) / istar[ipb]
+                ia = star_planet_overlap(x, y, _k, feff)
+                flux[j] += (istar[ipb] - ml * ia) / istar[ipb]
 
-                flux[j] /= nsamples[ilc]
+            flux[j] /= nsamples[ilc]
     return flux
 
 

@@ -4,8 +4,9 @@ from meepmeep.backends.numba.point2d import sep_c, solve2d, bounding_box
 from numba import njit, prange, get_num_threads, set_num_threads
 from numpy import zeros, ndarray, nan, mean, max, empty, int64
 
+from ..numba.validity import valid_orbit
 from .common import (g_nodes, ldm_nodes, ldm_table_map, ldm_table_banded, split_cubic_coefficients, split_point,
-                     ldm_interval, valid_orbit, valid_radius_ratios)
+                     ldm_interval, valid_radius_ratios)
 from .common import circle_circle_intersection_area_kite as ccia
 
 

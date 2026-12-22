@@ -5,9 +5,10 @@ from numba import njit, prange
 from numpy import zeros, ndarray, isnan, nan, full, squeeze, atleast_2d, atleast_1d, empty, int64
 
 from ..numba.ma_quadratic_nb import largest_radius_ratio
+from ..numba.validity import valid_epochs, valid_orbit
 from .common import (population_arrays, g_nodes, ldm_nodes, ldm_table, split_cubic_coefficients,
                      split_point, ldm_lookup, profile_at,
-                     valid_epochs, valid_orbit, valid_radius_ratios)
+                     valid_radius_ratios)
 from .ecintersection import (create_ellipse_theta, ellipse_circle_intersection_area_theta,
                              ellipse_circle_intersection_area_exact, ellipse_disk_intersection_area_theta)
 

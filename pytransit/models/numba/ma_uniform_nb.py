@@ -49,6 +49,7 @@ from meepmeep.backends.numba.point2d import solve2d, sep_c, bounding_box
 from meepmeep.backends.numba.utils import eclipse_time_offset
 
 from .ma_quadratic_nb import bounding_box_padding, largest_radius_ratio
+from .validity import valid_parameters
 
 #: Margin added to both sides of the transit bounding box [d], on top of half the longest exposure.
 WINDOW_MARGIN = 0.025
@@ -200,7 +201,8 @@ def uniform_model_v(t, k, t0, p, a, i, e, w, lcids, pbids, nsamples, exptimes, z
     flux = zeros((npv, npt))
     pad = bounding_box_padding(nsamples, exptimes, WINDOW_MARGIN)
     for ipv in prange(npv):
-        if a[ipv] <= 1.0 or e[ipv] >= 0.96:
+        if (not valid_parameters(k[ipv], t0[ipv], p[ipv], a[ipv], i[ipv], e[ipv], w[ipv])
+                or e[ipv] >= 0.96):
             flux[ipv, :] = nan
             continue
 
@@ -246,7 +248,7 @@ def uniform_model_s(t, k, t0, p, a, i, e, w, lcids, pbids, nsamples, exptimes, z
     npt = t.size
     flux = zeros(npt)
 
-    if a <= 1.0:
+    if not valid_parameters(k, t0, p, a, i, e, w):
         flux[:] = nan
         return flux
 

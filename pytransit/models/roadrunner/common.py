@@ -1,10 +1,8 @@
-from math import isfinite
+from numba import njit
 from typing import Optional
 
-from numba import njit
-
 from numpy import (sqrt, sin, cos, arctan2, pi, nan, zeros, floor, arccos, linspace, ndarray, atleast_1d,
-                   atleast_2d, asarray, full, empty, concatenate, array, bool_, broadcast_to, int64)
+                   atleast_2d, asarray, full, empty, concatenate, array, broadcast_to, int64)
 from numpy.polynomial import Polynomial
 from scipy.special import roots_jacobi, roots_legendre
 
@@ -553,32 +551,6 @@ def valid_radius_ratios(k: ndarray) -> bool:
         if not (0.0 < k[i] <= 1.0):
             return False
     return True
-
-
-@njit
-def valid_orbit(p: float, a: float, i: float, e: float, w: float) -> bool:
-    """Whether the orbit can be evaluated: finite parameters, a non-zero period, a > 1, and 0 <= e < 1.
-
-    A parameter vector with an invalid orbit evaluates to NaN fluxes. The OpenCL models use the same
-    limits, see `opencltransitmodel.valid_orbits`. The zero epochs are checked separately with
-    `valid_epochs`, since a parameter vector can have several.
-    """
-    return (isfinite(p) and p != 0.0 and isfinite(a) and a > 1.0 and isfinite(i)
-            and isfinite(e) and 0.0 <= e < 1.0 and isfinite(w))
-
-
-@njit
-def valid_epochs(pv_is_good: ndarray, t0: ndarray) -> ndarray:
-    """Whether each epoch of each parameter vector can be evaluated, as an array with the shape of `t0`.
-
-    The flux loops need this explicitly. A non-finite zero epoch makes the time from the transit centre
-    NaN, which falls outside the transit window and would give the out-of-transit flux.
-    """
-    good = empty(t0.shape, bool_)
-    for ipv in range(t0.shape[0]):
-        for iep in range(t0.shape[1]):
-            good[ipv, iep] = pv_is_good[ipv] and isfinite(t0[ipv, iep])
-    return good
 
 
 @njit(fastmath=True)

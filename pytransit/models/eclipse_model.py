@@ -20,6 +20,7 @@ from meepmeep.backends.numba.newton import eclipse_light_travel_time
 from numba import njit
 from numpy import ndarray, squeeze, zeros, asarray, ones, any as npany
 from .numba.ma_uniform_nb import uniform_model_v, uniform_model_s
+from .numba.validity import valid_orbit
 from ._deprecation import deprecated_evaluation_method
 from .transitmodel import TransitModel
 
@@ -35,7 +36,7 @@ def _eclipse_light_travel_times(p, a, i, e, w, rstar):
     ltt = zeros(npv)
     for ipv in range(npv):
         # Invalid orbits are left to the model kernel, which returns NaN for them.
-        if a[ipv] > 1.0 and 0.0 <= e[ipv] < 0.96:
+        if valid_orbit(p[ipv], a[ipv], i[ipv], e[ipv], w[ipv]):
             ltt[ipv] = eclipse_light_travel_time(p[ipv], a[ipv], i[ipv], e[ipv], w[ipv], rstar[ipv])
     return ltt
 
@@ -136,7 +137,7 @@ class EclipseModel(TransitModel):
             w = 0. if w is None else w
 
             rstar = float(squeeze(rstar))
-            if rstar != 0.0:
+            if rstar != 0.0 and valid_orbit(p, a, i, e, w):
                 t0 = t0 + eclipse_light_travel_time(p, a, i, e, w, rstar)
 
             flux = uniform_model_s(self.time, k, t0, p, a, i, e, w, self.lcids, self.pbids, self.nsamples,

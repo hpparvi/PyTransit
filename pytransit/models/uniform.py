@@ -1,3 +1,4 @@
+from math import isfinite, nan
 from typing import Union, Optional, Tuple
 
 from numba import njit
@@ -7,6 +8,7 @@ from meepmeep.backends.numba.point2d import solve2d
 from meepmeep.backends.numba.utils import as_from_rhop, i_from_baew
 
 from .numba.udmodel import uniform_model_v
+from .numba.validity import valid_orbit
 from .transitmodel import TransitModel
 
 
@@ -25,7 +27,10 @@ def _coeffs_dir(phase, p, a, i, e, w):
     nor = p.size
     cfs = zeros((nor, 2, 5))
     for j in range(nor):
-        cfs[j] = solve2d(phase, p[j], a[j], i[j], e[j], w[j])
+        if valid_orbit(p[j], a[j], i[j], e[j], w[j]):
+            cfs[j] = solve2d(phase, p[j], a[j], i[j], e[j], w[j])
+        else:
+            cfs[j] = nan
     return cfs
 
 
@@ -42,8 +47,11 @@ def _coeffs_fit(phase, p, rho, b, secw, sesw):
         a = as_from_rhop(rho[j], p[j])
         e = secw[j]**2 + sesw[j]**2
         w = arctan2(sesw[j], secw[j])
-        i = i_from_baew(b[j], a, e, w)
-        cfs[j] = solve2d(phase, p[j], a, i, e, w)
+        cfs[j] = nan
+        if valid_orbit(p[j], a, b[j], e, w):
+            i = i_from_baew(b[j], a, e, w)
+            if isfinite(i):
+                cfs[j] = solve2d(phase, p[j], a, i, e, w)
     return cfs
 
 

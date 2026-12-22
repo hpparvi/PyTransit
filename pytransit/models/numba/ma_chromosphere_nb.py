@@ -22,12 +22,13 @@ evaluated together by `ellkepi`.
 """
 
 from numba import njit, prange
-from numpy import pi, sqrt, arctan, abs, zeros, atleast_1d, ndarray, floor, inf, isnan, copysign, full, empty, int64
+from numpy import pi, sqrt, arctan, abs, zeros, atleast_1d, ndarray, floor, inf, copysign, full, empty, int64
 
 from meepmeep.backends.numba.point2d import solve2d, sep_c, bounding_box
 
 from .ma_quadratic_nb import (ellke, ellkepi, supersampling_steps, bounding_box_padding, largest_radius_ratio,
                               parallel_block_layout, too_short_for_threads, infinite_flux)
+from .validity import valid_parameters
 
 TWO_PI = 2.0 * pi
 FOUR_PI = 4.0 * pi
@@ -145,8 +146,7 @@ def chromosphere_model_v(t, k, t0, p, a, i, e, w, lcids, pbids, nsamples, exptim
 
     flux = zeros((npv, npt))
     for ipv in prange(npv):
-        if (isnan(t0[ipv]) or isnan(p[ipv]) or isnan(a[ipv]) or isnan(i[ipv]) or isnan(e[ipv]) or isnan(w[ipv])
-                or isnan(k[ipv]).any()):
+        if not valid_parameters(k[ipv], t0[ipv], p[ipv], a[ipv], i[ipv], e[ipv], w[ipv]):
             flux[ipv, :] = inf
             continue
 
@@ -198,8 +198,7 @@ def _create_chromosphere_model_s(parallel: bool, serial_model=None):
         k = atleast_1d(k)
         npt = t.size
 
-        # A NaN orbital parameter cannot be solved for an orbit.
-        if isnan(t0) or isnan(p) or isnan(a) or isnan(i) or isnan(e) or isnan(w):
+        if not valid_parameters(k, t0, p, a, i, e, w):
             return infinite_flux(npt)
 
         c = solve2d(0.0, p, a, i, e, w)
@@ -231,9 +230,7 @@ def _create_chromosphere_model_s(parallel: bool, serial_model=None):
                         else:
                             _k = k[pbids[ilc]]
 
-                        if isnan(_k):
-                            flux[j] = inf
-                        elif nsamples[ilc] == 1:
+                        if nsamples[ilc] == 1:
                             flux[j] = shell_flux(sep_c(tc, c), _k)
                         else:
                             dt, t_first = ss[ilc, 0], ss[ilc, 1]

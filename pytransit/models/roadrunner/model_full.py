@@ -3,9 +3,10 @@ from numba import njit, prange
 from numpy import zeros, ndarray, isnan, nan, full, floor, empty, sqrt, pi
 
 from ..numba.ma_quadratic_nb import largest_radius_ratio
+from ..numba.validity import valid_epochs, valid_orbit
 from .common import (g_nodes, table_sizes, ldm_nodes, ldm_table, split_cubic_coefficients, split_point, ldm_lookup,
                      ldm_lookup_full,
-                     valid_epochs, valid_orbit, valid_radius_ratios)
+                     valid_radius_ratios)
 from .common import circle_circle_intersection_area_kite as ccia
 
 

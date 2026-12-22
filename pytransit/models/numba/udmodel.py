@@ -1,4 +1,4 @@
-from math import isnan
+from math import isfinite, isnan
 
 from numba import njit
 from numpy import zeros, floor, nan, pi, atleast_1d, asarray, sqrt
@@ -86,11 +86,11 @@ def uniform_model_v(times, k, t0, p, dkdp, cfs, dcfs, with_derivatives,
         ipb = pbids[ilc]
         iep = epids[ilc]
         ior = 0 if nor == 1 else iep
-        if isnan(cfs[ior, 0, 0]):
+        _k = k[ipb]
+        if isnan(cfs[ior, 0, 0]) or not isfinite(t0[iep]) or not isfinite(_k):
             flux[j] = nan
             continue
 
-        _k = k[ipb]
         t = folded_time(times[j], t0[iep], p[ior])
         exptime = exptimes[ilc]
         ns = nsamples[ilc]

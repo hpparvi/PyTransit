@@ -47,12 +47,13 @@
 This module implements the qpower2 transit model by Maxted & Gill (A&A, 622, A33, 2019).
 """
 
-from numpy import any, sqrt, pi, arccos, ones_like, atleast_2d, zeros, atleast_1d, nan, copysign, fmax, floor
+from numpy import any, sqrt, pi, arccos, ones_like, atleast_2d, zeros, atleast_1d, nan, copysign, fmax, floor, full
 from numba import njit, prange
 
 from meepmeep.backends.numba.point2d import solve2d, sep_c, bounding_box
 
 from .ma_quadratic_nb import bounding_box_padding, largest_radius_ratio
+from .validity import all_finite, valid_parameters
 
 #: Margin added to both sides of the transit bounding box [d], on top of half the longest exposure.
 WINDOW_MARGIN = 0.025
@@ -117,6 +118,10 @@ def qpower2_model_v(t, k, ldc, t0, p, a, i, e, w, lcids, pbids, nsamples, exptim
     flux = zeros((npv, npt))
     pad = bounding_box_padding(nsamples, exptimes, WINDOW_MARGIN)
     for ipv in prange(npv):
+        if not (valid_parameters(k[ipv], t0[ipv], p[ipv], a[ipv], i[ipv], e[ipv], w[ipv]) and all_finite(ldc[ipv])):
+            flux[ipv, :] = nan
+            continue
+
         c = solve2d(0.0, p[ipv], a[ipv], i[ipv], e[ipv], w[ipv])
         bt1, bt4 = bounding_box(largest_radius_ratio(k[ipv]), c)
         bt1 -= pad
@@ -152,6 +157,9 @@ def qpower2_model_s(t, k, ldc, t0, p, a, i, e, w, lcids, pbids, nsamples, exptim
     k = atleast_1d(k)
     ldc = atleast_1d(ldc)
     npt = t.size
+
+    if not (valid_parameters(k, t0, p, a, i, e, w) and all_finite(ldc)):
+        return full(npt, nan)
 
     pad = bounding_box_padding(nsamples, exptimes, WINDOW_MARGIN)
     c = solve2d(0.0, p, a, i, e, w)

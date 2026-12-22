@@ -20,7 +20,7 @@ from astropy.constants import R_sun, M_sun
 from matplotlib.patches import Circle
 from matplotlib.pyplot import subplots, setp
 from numpy import linspace, sin, cos, array, ndarray, asarray, squeeze, cross, newaxis, pi, where, nan, full, degrees, \
-    zeros, polyfit, atleast_1d, nansum, zeros_like
+    zeros, polyfit, atleast_1d, nansum, zeros_like, isfinite, inf
 from numpy.linalg import norm
 from scipy.interpolate import interp1d
 from scipy.spatial.transform import Rotation
@@ -29,6 +29,7 @@ from ._deprecation import deprecated_evaluation_method
 from .transitmodel import TransitModel
 from .numba.gdmodel import create_star_xy, create_planet_xy, map_osm, xy_taylor_vt, oblate_model_s, \
     luminosity_v2, planck, create_star_luminosity
+from .numba.validity import valid_parameters
 from ..contamination.filter import Filter, DeltaFilter
 from ..stars import read_bt_settl_table, read_husser2013_table
 from meepmeep.backends.numba.point2d import solve2d, find_contact_point
@@ -394,6 +395,9 @@ class GravityDarkenedModel(TransitModel):
                   ldc: ndarray, t0: float, p: float, a: float, i: float, l: float, e: float, w: float) -> ndarray:
         """The model evaluation shared by `evaluate` and the deprecated `evaluate_ps`."""
         ldc, flux_table = self._passband_arrays(ldc)
+        if not (valid_parameters(atleast_1d(k), t0, p, a, i, e, w) and isfinite([rho, rperiod, tpole, phi, beta, l]).all()):
+            return full(self.npt, inf)
+
         mstar, ostar, gpole, f, feff = map_osm(self.rstar, rho, rperiod, phi)
         sphi, cphi = sin(phi), cos(phi)
 

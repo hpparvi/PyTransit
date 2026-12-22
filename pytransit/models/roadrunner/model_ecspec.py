@@ -5,8 +5,8 @@ from meepmeep.backends.numba.point2d import sep_c, solve2d, bounding_box
 from meepmeep.backends.numba.utils import eclipse_time_offset
 from numpy import zeros, ndarray, nan, pi
 
+from ..numba.validity import valid_orbit
 from .common import circle_circle_intersection_area_kite as ccia
-from .common import valid_orbit
 
 __all__ = ['esmodel']
 

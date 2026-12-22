@@ -5,8 +5,8 @@ from numba import njit, prange
 from numpy import zeros, isfinite, nan, full, floor, pi
 from numpy.typing import NDArray
 
+from ..numba.validity import valid_epochs, valid_orbit
 from .common import circle_circle_intersection_area_kite as ccia
-from .common import valid_epochs, valid_orbit
 
 
 @njit(parallel=False, fastmath=False)

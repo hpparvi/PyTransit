@@ -14,11 +14,12 @@
 #  You should have received a copy of the GNU General Public License
 #  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 from numba import njit, prange
-from numpy import any, all, sum, ndarray, zeros, array, exp, log, atleast_2d, ones, arange, atleast_1d, isnan, inf, unique, empty, floor
+from numpy import any, all, sum, ndarray, zeros, array, exp, log, atleast_2d, ones, arange, atleast_1d, inf, unique, empty, floor
 
 from meepmeep.backends.numba.point2d import solve2d, sep_c, bounding_box
 
 from .ma_quadratic_nb import bounding_box_padding, largest_radius_ratio
+from .validity import all_finite, valid_parameters
 
 #: Margin added to both sides of the transit bounding box [d], on top of half the longest exposure.
 WINDOW_MARGIN = 0.025
@@ -302,15 +303,6 @@ def transit_separations(t: ndarray, t0: float, p: float, c: ndarray, bt1: float,
     return z
 
 
-@njit
-def invalid_parameters(k: ndarray, t0: float, p: float, a: float, i: float, e: float, w: float) -> bool:
-    """True if any of the parameters is NaN."""
-    for j in range(k.size):
-        if isnan(k[j]):
-            return True
-    return isnan(t0) or isnan(p) or isnan(a) or isnan(i) or isnan(e) or isnan(w)
-
-
 @njit(parallel=True, fastmath=True)
 def general_model_v(t: ndarray, k: ndarray, t0: ndarray, p: ndarray, a: ndarray, i: ndarray, e: ndarray, w: ndarray, ldc: ndarray,
                     mode: int, lcids: ndarray, pbids: ndarray, nsamples: ndarray, exptimes: ndarray,
@@ -343,7 +335,7 @@ def general_model_v(t: ndarray, k: ndarray, t0: ndarray, p: ndarray, a: ndarray,
 
         fpv = zeros((flux.shape[1], flux.shape[2]))
 
-        if invalid_parameters(k[ipv], t0[ipv], p[ipv], a[ipv], i[ipv], e[ipv], w[ipv]):
+        if not (valid_parameters(k[ipv], t0[ipv], p[ipv], a[ipv], i[ipv], e[ipv], w[ipv]) and all_finite(ldc[ipv])):
             flux[ipv, :, :] = inf
             continue
 
@@ -451,7 +443,7 @@ def general_model_s(t: ndarray, k: ndarray, t0: float, p: float, a: float, i: fl
     ulcs = unique(lcids)
     nlcs = ulcs.size
 
-    if invalid_parameters(k, t0, p, a, i, e, w):
+    if not (valid_parameters(k, t0, p, a, i, e, w) and all_finite(ldc)):
         flux[:, :] = inf
         return flux
 
@@ -505,7 +497,7 @@ def general_model_s_slow(t, k, t0, p, a, i, e, w, ldc, lcids, pbids, nsamples, e
 
     npt = t.size
     flux = zeros(npt)
-    if invalid_parameters(k, t0, p, a, i, e, w):
+    if not (valid_parameters(k, t0, p, a, i, e, w) and all_finite(ldc)):
         flux[:] = inf
         return flux
 
