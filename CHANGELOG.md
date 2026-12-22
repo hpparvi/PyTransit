@@ -39,6 +39,7 @@
   parameters, a zero period, or an invalid orbit (`a <= 1`, `e < 0`, or `e >= 1`). They now return NaN or infinite fluxes.
 - `QuadraticModelCL.evaluate_pv_ttv` failing with `tdv=True`, and using the coefficients of the first passband for all.
 - `QPower2ModelCL` giving wrong fluxes next to the last contact.
+- `BaseLPF.remove_outliers` leaving the white noise likelihood with the old data, which gave invalid likelihoods.
 - `UniformModelCL` errors of up to 500 ppm for radius ratios within 0.001 of 0.5.
 
 ## [2.14.0] - 2026-12-21

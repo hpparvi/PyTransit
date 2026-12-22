@@ -317,6 +317,14 @@ class BaseLPF(LogPosteriorFunction):
             #self.covstart = concatenate([[0], self.covsize.cumsum()[:-1]])
             #self.cova = concatenate(self.covariates)
 
+        self._update_lnlikelihood_data()
+
+    def _update_lnlikelihood_data(self):
+        """Update the data in the likelihood models that keep a copy of it. There are none when the LPF is initialised."""
+        for lnlikelihood in self._lnlikelihood_models:
+            if hasattr(lnlikelihood, '_init_data'):
+                lnlikelihood._init_data()
+
     def _add_lnlikelihood_model(self, lnl):
         self._lnlikelihood_models.append(lnl)
 
