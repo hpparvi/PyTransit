@@ -6,7 +6,8 @@ from numpy.polynomial.chebyshev import chebpts1
 from scipy.special import roots_legendre
 
 from .common import (cubic_coefficients_into, g_nodes, ldm_lookup, ldm_lookup_full, ldm_nodes, ldm_table,
-                     split_cubic_coefficients, split_point, table_sizes, valid_radius_ratios)
+                     split_cubic_coefficients, split_point, table_sizes, valid_epochs, valid_orbit,
+                     valid_radius_ratios)
 from .common import circle_circle_intersection_area_kite as ccia
 
 # ----------------------------------------------------------------------------------------------
@@ -285,7 +286,7 @@ def al_full(times: ndarray, k1: ndarray, k2: ndarray, phi: ndarray, t0: ndarray,
         # A single light curve evaluated for a single parameter vector.
         good, kas, kbs, dirs, ccoef, rcoef, pcoef, xyc, bbs = al_precompute(
             k1, k2, phi, p, a, i, e, w, exptimes, ldp, pt0, pdt, rules, ng, rrad, hrule, nz)
-        if not good[0] or isnan(t0[0, 0]):
+        if not good[0] or not isfinite(t0[0, 0]):
             return full((1, times.size), nan)
         args = (times, t0[0, 0], p[0], kas[0, 0], kbs[0, 0], (dirs[0, 0, 0], dirs[0, 0, 1]), ccoef[0, 0],
                 rcoef[0, 0], pcoef[0, 0], xyc[0], (bbs[0, 0, 0], bbs[0, 0, 1]), nsamples[0], exptimes[0],
@@ -315,8 +316,8 @@ def al_precompute_pv(k1: ndarray, k2: ndarray, phi: float, p: float, a: float, i
 
     Fills the vector's rows of the output arrays and returns whether the vector is valid.
     """
-    if (isnan(p) or isnan(a) or (a <= 1.0) or isnan(i) or isnan(e) or (e < 0.0) or isnan(w) or not isfinite(phi)
-            or isnan(ldp[0, 0]) or not valid_radius_ratios(k1) or not valid_radius_ratios(k2)):
+    if (not valid_orbit(p, a, i, e, w) or not isfinite(phi) or isnan(ldp[0, 0])
+            or not valid_radius_ratios(k1) or not valid_radius_ratios(k2)):
         return False
 
     npb = k1.size
@@ -396,6 +397,7 @@ def _al_flux(times: ndarray, t0: ndarray, p: ndarray, good: ndarray, kas: ndarra
     kas, kbs, dirs = kas.copy(), kbs.copy(), dirs.copy()
     ccoef, rcoef, pcoef, xyc, bbs = ccoef.copy(), rcoef.copy(), pcoef.copy(), xyc.copy(), bbs.copy()
 
+    epoch_is_good = valid_epochs(good, t0)
     npv = kas.shape[0]
     npt = times.size
     n1 = table_sizes(ccoef.shape[2] + 3)[0]
@@ -406,12 +408,13 @@ def _al_flux(times: ndarray, t0: ndarray, p: ndarray, good: ndarray, kas: ndarra
         ipt = j - ipv * npt
         ilc = lcids[ipt]
         ipb = pbids[ilc]
-        tz = t0[ipv, epids[ilc]]
+        iep = epids[ilc]
 
-        if not good[ipv] or isnan(tz):
+        if not epoch_is_good[ipv, iep]:
             flux[ipv, ipt] = nan
             continue
 
+        tz = t0[ipv, iep]
         tc = times[ipt] - (tz + floor((times[ipt] - tz) / p[ipv] + 0.5) * p[ipv])
         if not (bbs[ipv, ilc, 0] <= tc <= bbs[ipv, ilc, 1]):
             flux[ipv, ipt] = 1.0

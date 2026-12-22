@@ -1,4 +1,4 @@
-from math import floor, sqrt
+from math import floor, isfinite, sqrt
 
 from meepmeep.backends.numba.point2d import pos_c, solve2d, bounding_box
 from numba import njit, prange
@@ -7,7 +7,7 @@ from numpy import zeros, ndarray, isnan, nan, full, squeeze, atleast_2d, atleast
 from ..numba.ma_quadratic_nb import largest_radius_ratio
 from .common import (population_arrays, g_nodes, ldm_nodes, ldm_table, split_cubic_coefficients,
                      split_point, ldm_lookup, profile_at,
-                     valid_radius_ratios)
+                     valid_epochs, valid_orbit, valid_radius_ratios)
 from .ecintersection import (create_ellipse_theta, ellipse_circle_intersection_area_theta,
                              ellipse_circle_intersection_area_exact, ellipse_disk_intersection_area_theta)
 
@@ -108,7 +108,8 @@ def op_precompute_pv(k: ndarray, f: float, alpha: float, p: float, a: float, i: 
     work arrays are allocated here so that the function can be called from several threads at
     once. The scanline arrays are left untouched when the exact intersection areas are used.
     """
-    if isnan(a) or (a <= 1.0) or (e < 0.0) or isnan(ldp[0, 0]) or not valid_radius_ratios(k):
+    if (not valid_orbit(p, a, i, e, w) or not isfinite(f) or not isfinite(alpha) or isnan(ldp[0, 0])
+            or not valid_radius_ratios(k)):
         return False
 
     npb = k.size
@@ -234,7 +235,7 @@ def _op_flux(times: ndarray, f: ndarray, alpha: ndarray, t0: ndarray, p: ndarray
     # faster code for the flux loop with locally allocated arrays than with array arguments.
     ks = ks.copy()
     klds = klds.copy()
-    pv_is_good = pv_is_good.copy()
+    epoch_is_good = valid_epochs(pv_is_good, t0)
     coef = coef.copy()
     xyc = xyc.copy()
     bbs = bbs.copy()
@@ -249,13 +250,13 @@ def _op_flux(times: ndarray, f: ndarray, alpha: ndarray, t0: ndarray, p: ndarray
         ipv = j // npt
         ipt = j % npt
 
-        if not pv_is_good[ipv]:
-            flux[ipv, ipt] = nan
-            continue
-
         ilc = lcids[ipt]
         ipb = pbids[ilc]
         iep = epids[ilc]
+
+        if not epoch_is_good[ipv, iep]:
+            flux[ipv, ipt] = nan
+            continue
 
         epoch = floor((times[ipt] - t0[ipv, iep] + 0.5 * p[ipv]) / p[ipv])
         tc = times[ipt] - (t0[ipv, iep] + epoch * p[ipv])

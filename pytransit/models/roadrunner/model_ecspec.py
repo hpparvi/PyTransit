@@ -1,11 +1,12 @@
-from math import fabs, floor
+from math import floor, isfinite
 
 from meepmeep.backends.numba.newton import eclipse_light_travel_time
 from meepmeep.backends.numba.point2d import sep_c, solve2d, bounding_box
 from meepmeep.backends.numba.utils import eclipse_time_offset
-from numpy import zeros, ndarray, isnan, nan, pi
+from numpy import zeros, ndarray, nan, pi
 
 from .common import circle_circle_intersection_area_kite as ccia
+from .common import valid_orbit
 
 __all__ = ['esmodel']
 
@@ -26,7 +27,8 @@ def esmodel(times: ndarray, k: ndarray, t0: ndarray, p: ndarray, a: ndarray, i: 
     xyc = zeros((2, 5))  # Taylor series coefficients for the (x, y) position
 
     for ipv in range(npv):
-        if isnan(a[ipv]) or (a[ipv] <= 1.0) or not (0.0 <= e[ipv] < 1.0):
+        if not (valid_orbit(p[ipv], a[ipv], i[ipv], e[ipv], w[ipv]) and isfinite(t0[ipv]) and isfinite(k[ipv])
+                and isfinite(rstar[ipv])):
             flux[ipv, :, :] = nan
             continue
 

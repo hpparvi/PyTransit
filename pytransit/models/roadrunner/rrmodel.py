@@ -296,7 +296,9 @@ class RoadRunnerModel(TransitModel):
         Returns
         -------
         ndarray
-            Modelled flux either as a 1D or 2D ndarray.
+            Modelled flux either as a 1D or 2D ndarray. The fluxes of a parameter vector with a non-finite
+            parameter, an invalid orbit (``a <= 1``, or `e` outside [0, 1)), or a radius ratio outside
+            (0, 1], are NaN.
         """
 
         # A single light curve evaluated for scalar parameters is the most common case, and for a

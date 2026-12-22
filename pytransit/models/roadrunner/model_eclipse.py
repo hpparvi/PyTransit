@@ -2,10 +2,11 @@ from meepmeep.backends.numba.newton import eclipse_light_travel_time
 from meepmeep.backends.numba.point2d import sep_c, solve2d, bounding_box
 from meepmeep.backends.numba.utils import eclipse_time_offset
 from numba import njit, prange
-from numpy import zeros, isnan, nan, full, floor, pi
+from numpy import zeros, isfinite, nan, full, floor, pi
 from numpy.typing import NDArray
 
 from .common import circle_circle_intersection_area_kite as ccia
+from .common import valid_epochs, valid_orbit
 
 
 @njit(parallel=False, fastmath=False)
@@ -45,7 +46,7 @@ def eclipse_model(times: NDArray, k: NDArray, t0: NDArray, p: NDArray, a: NDArra
 
     Returns
     -------
-    Visible planet disk area as a 2D array with shape (npv, npt), NaN for an invalid orbit.
+    Visible planet disk area as a 2D array with shape (npv, npt), NaN for an invalid parameter vector.
     """
 
     npv = k.shape[0]
@@ -66,7 +67,7 @@ def eclipse_model(times: NDArray, k: NDArray, t0: NDArray, p: NDArray, a: NDArra
     ltts = zeros(npv)
 
     for ipv in range(npv):
-        if isnan(a[ipv]) or (a[ipv] <= 1.0) or not (0.0 <= e[ipv] < 1.0):
+        if not (valid_orbit(p[ipv], a[ipv], i[ipv], e[ipv], w[ipv]) and isfinite(k[ipv]) and isfinite(rstar)):
             pv_is_good[ipv] = False
             continue
 
@@ -90,17 +91,18 @@ def eclipse_model(times: NDArray, k: NDArray, t0: NDArray, p: NDArray, a: NDArra
     # ---------------------------#
     # Calculate the light curves #
     # ---------------------------#
+    epoch_is_good = valid_epochs(pv_is_good, t0)
     flux = zeros((npv, npt))
     for j in prange(npv * npt):
         ipv = j // npt
         ipt = j % npt
 
-        if not pv_is_good[ipv]:
-            flux[ipv, ipt] = nan
-            continue
-
         ilc = lcids[ipt]
         iep = epids[ilc]
+
+        if not epoch_is_good[ipv, iep]:
+            flux[ipv, ipt] = nan
+            continue
 
         te = t0[ipv, iep] + eclipse_shifts[ipv] + ltts[ipv]
         epoch = floor((times[ipt] - te + 0.5 * p[ipv]) / p[ipv])

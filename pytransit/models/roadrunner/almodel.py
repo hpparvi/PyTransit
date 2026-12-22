@@ -127,8 +127,8 @@ class AsymmetricLimbModel(RoadRunnerModel):
         -------
         ndarray
             Modelled flux either as a 1D or 2D ndarray with a shape [npt] or [npv, npt]. The fluxes
-            of a parameter vector with a NaN orbital parameter or angle, or with a radius ratio
-            outside (0, 1], are NaN.
+            of a parameter vector with a non-finite parameter, an invalid orbit (``a <= 1``, or `e`
+            outside [0, 1)), or a radius ratio outside (0, 1], are NaN.
 
         Notes
         -----

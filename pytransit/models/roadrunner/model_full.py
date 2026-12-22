@@ -5,7 +5,7 @@ from numpy import zeros, ndarray, isnan, nan, full, floor, empty, sqrt, pi
 from ..numba.ma_quadratic_nb import largest_radius_ratio
 from .common import (g_nodes, table_sizes, ldm_nodes, ldm_table, split_cubic_coefficients, split_point, ldm_lookup,
                      ldm_lookup_full,
-                     valid_radius_ratios)
+                     valid_epochs, valid_orbit, valid_radius_ratios)
 from .common import circle_circle_intersection_area_kite as ccia
 
 
@@ -44,7 +44,7 @@ def rr_precompute_pv(k: ndarray, p: float, a: float, i: float, e: float, w: floa
     is valid. The work arrays are allocated here so that the function can be called from
     several threads at once.
     """
-    if isnan(a) or (a <= 1.0) or (e < 0.0) or isnan(ldp[0, 0]) or not valid_radius_ratios(k):
+    if not valid_orbit(p, a, i, e, w) or isnan(ldp[0, 0]) or not valid_radius_ratios(k):
         return False
 
     npb = k.size
@@ -135,7 +135,7 @@ def _rr_flux(times: ndarray, t0: ndarray, p: ndarray,
     # The precomputed arrays are copied locally because numba generates measurably (~35%)
     # faster code for the flux loop with locally allocated arrays than with array arguments.
     ks = ks.copy()
-    pv_is_good = pv_is_good.copy()
+    epoch_is_good = valid_epochs(pv_is_good, t0)
     coef = coef.copy()
     xyc = xyc.copy()
     bbs = bbs.copy()
@@ -169,13 +169,13 @@ def _rr_flux(times: ndarray, t0: ndarray, p: ndarray,
         ipv = j // npt
         ipt = j - ipv * npt
 
-        if not pv_is_good[ipv]:
-            flux[ipv, ipt] = nan
-            continue
-
         ilc = lcids[ipt]
         ipb = pbids[ilc]
         iep = epids[ilc]
+
+        if not epoch_is_good[ipv, iep]:
+            flux[ipv, ipt] = nan
+            continue
 
         epoch = floor((times[ipt] - t0[ipv, iep]) * inv_p[ipv] + 0.5)
         tc = times[ipt] - (t0[ipv, iep] + epoch * p[ipv])

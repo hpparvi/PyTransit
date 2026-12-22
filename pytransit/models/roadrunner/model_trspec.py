@@ -1,11 +1,11 @@
-from math import floor
+from math import floor, isfinite
 
 from meepmeep.backends.numba.point2d import sep_c, solve2d, bounding_box
 from numba import njit, prange, get_num_threads, set_num_threads
-from numpy import zeros, ndarray, isnan, nan, mean, max, empty, int64
+from numpy import zeros, ndarray, nan, mean, max, empty, int64
 
 from .common import (g_nodes, ldm_nodes, ldm_table_map, ldm_table_banded, split_cubic_coefficients, split_point,
-                     ldm_interval, valid_radius_ratios)
+                     ldm_interval, valid_orbit, valid_radius_ratios)
 from .common import circle_circle_intersection_area_kite as ccia
 
 
@@ -93,7 +93,8 @@ def _tsmodel(times: ndarray,
     area = empty((npt * ns, 3))
 
     for ipv in range(npv):
-        if isnan(a[ipv]) or (a[ipv] <= 1.0) or (e[ipv] < 0.0) or not valid_radius_ratios(k[ipv]):
+        if (not valid_orbit(p[ipv], a[ipv], i[ipv], e[ipv], w[ipv]) or not isfinite(t0[ipv])
+                or not valid_radius_ratios(k[ipv])):
             flux[ipv, :, :] = nan
             continue
 

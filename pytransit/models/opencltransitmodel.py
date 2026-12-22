@@ -31,8 +31,9 @@ __all__ = ['OpenCLTransitModel', 'build_program', 'dtype_for_precision', 'expans
 
 
 def valid_orbits(p, a, i, e, w) -> ndarray:
-    """Whether each orbit can be evaluated: every parameter is finite, a > 1, and 0 <= e < 1."""
-    return isfinite(p) & isfinite(a) & isfinite(i) & isfinite(e) & isfinite(w) & (a > 1.0) & (e >= 0.0) & (e < 1.0)
+    """Whether each orbit can be evaluated: finite parameters, a non-zero period, a > 1, and 0 <= e < 1."""
+    return (isfinite(p) & isfinite(a) & isfinite(i) & isfinite(e) & isfinite(w)
+            & (p != 0.0) & (a > 1.0) & (e >= 0.0) & (e < 1.0))
 
 
 @njit(cache=True)

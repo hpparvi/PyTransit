@@ -115,7 +115,7 @@ class TestOrbit:
         tc.set_data(tile(times, 2), **data)
         assert npabs(evaluate(tc, ldcs, ks, 0.0, *orb) - evaluate(tn, ldcs, ks, 0.0, *orb)).max() < 1e-5
 
-    @pytest.mark.parametrize('bad', [dict(a=nan), dict(a=0.9), dict(p=nan), dict(e=nan), dict(e=-0.1), dict(k=nan)])
+    @pytest.mark.parametrize('bad', [dict(a=nan), dict(a=0.9), dict(p=nan), dict(p=0.0), dict(e=nan), dict(e=-0.1), dict(k=nan)])
     def test_bad_parameter_vector_gives_nan(self, clenv, name, precision, bad):
         _, model, ldc = MODELS[name]
         tc = model(precision=precision, **clenv)

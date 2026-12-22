@@ -1,4 +1,4 @@
-from math import floor
+from math import floor, isfinite
 
 from meepmeep.backends.numba.point2d import pos_c, solve2d, bounding_box
 from numba import njit, prange
@@ -6,7 +6,7 @@ from numpy import zeros, ndarray, isnan, full, nan, empty, sqrt, pi
 
 from .common import (g_nodes, table_sizes, ldm_nodes, ldm_table, split_cubic_coefficients, split_point, ldm_lookup,
                      ldm_lookup_full,
-                     profile_at)
+                     profile_at, valid_orbit)
 from .common import circle_circle_intersection_area_kite as ccia
 
 
@@ -31,7 +31,7 @@ def rr_simple(times: ndarray, k: float, t0: float, p: float, a: float, i: float,
     """
     bad, small_planet, gc, n1, coef, xyc, bt1, bt4 = rr_simple_precompute(k, p, a, i, e, w, splimit, ldp,
                                                                           pt0, pdt, rules, ng)
-    if bad:
+    if bad or not isfinite(t0):
         return full(times.size, nan)
 
     bt1 -= 0.003 + exptimes
@@ -54,7 +54,7 @@ def rr_simple_precompute(k: float, p: float, a: float, i: float, e: float, w: fl
     (skipped in the small-planet mode) and its cubic coefficients, the Taylor series
     expansion coefficients for the planet position, and the transit bounding box.
     """
-    bad = isnan(a) or (a <= 1.0) or (e < 0.0) or isnan(ldp[0]) or not (0.0 < k <= 1.0)
+    bad = not valid_orbit(p, a, i, e, w) or isnan(ldp[0]) or not (0.0 < k <= 1.0)
     small_planet = k <= splimit
     nq = rules.shape[2]
     n1 = table_sizes(ng)[0]

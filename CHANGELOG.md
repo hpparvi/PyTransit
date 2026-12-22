@@ -28,7 +28,9 @@
   does not match the number of parameter vectors, instead of reading past their ends.
 - `QuadraticModelCL`, `UniformModelCL`, and `QPower2ModelCL` errors of up to hundreds of ppm on wide or eccentric
   orbits, returning fluxes for the old data after `set_data`, and reading out of bounds for NaN parameters.
-- `RoadRunnerModelCL` returning finite fluxes for a NaN `p` or `e`.
+- `RoadRunnerModelCL` returning finite fluxes for a NaN `p` or `e`, and the OpenCL models failing for a zero period.
+- RoadRunner-type Numba models returning a light curve without a transit, or raising a `ZeroDivisionError`, for NaN or
+  infinite parameters, a zero period, or `e >= 1`. They now return NaN.
 - `QuadraticModelCL.evaluate_pv_ttv` failing with `tdv=True`, and using the coefficients of the first passband for all.
 - `QPower2ModelCL` giving wrong fluxes next to the last contact.
 - `UniformModelCL` errors of up to 500 ppm for radius ratios within 0.001 of 0.5.
