@@ -64,7 +64,8 @@ from .models.osmodel import OblateStarModel
 from .models.gdmodel import GravityDarkenedModel
 from .models.bfmodel import BFModel
 
-from .models import RoadRunnerModel, OblatePlanetModel, TransmissionSpectroscopyModel, EclipseSpectroscopyModel, ESModel
+from .models import (RoadRunnerModel, OblatePlanetModel, AsymmetricLimbModel, TransmissionSpectroscopyModel,
+                     EclipseSpectroscopyModel, ESModel)
 
 TSModel = TransmissionSpectroscopyModel
 OPModel = OblatePlanetModel

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `AsymmetricLimbModel`, a RoadRunner-type transit model for a planet with different morning and evening limb radii.
+
 ### Fixed
 
 - `GravityDarkenedModel` reading past the end of its flux table for surface temperatures at or above `tmax`.

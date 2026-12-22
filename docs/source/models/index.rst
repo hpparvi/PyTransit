@@ -27,6 +27,8 @@ Choosing a model
       - :doc:`EclipseSpectroscopyModel <eclipse>`
     * - Planet with a measurably oblate projection
       - :doc:`OblatePlanetModel <opmodel>`
+    * - Planet with different morning and evening limbs
+      - :doc:`AsymmetricLimbModel <almodel>`
     * - Fast-rotating, gravity-darkened host star
       - :doc:`GravityDarkenedModel <gdmodel>`
     * - Transit over a chromosphere in an emission line
@@ -43,7 +45,8 @@ Choosing a model
 **Start with RoadRunner.** It supports any radially symmetric limb darkening law, is fast, and is
 accurate to a few ppm with its default settings for typical radius ratios. The specialised models
 above exist because they
-model something RoadRunner does not (an oblate planet, a gravity-darkened star, an eclipse) or
+model something RoadRunner does not (an oblate planet, asymmetric limbs, a gravity-darkened star, an
+eclipse) or
 because they exploit structure RoadRunner cannot (the shared geometry of a spectroscopic time
 series).
 
@@ -81,6 +84,9 @@ The catalogue
     * - :class:`~pytransit.models.roadrunner.opmodel.OblatePlanetModel`
       - Any
       - Seager & Hui (2002); Barnes & Fortney (2003)
+    * - :class:`~pytransit.models.roadrunner.almodel.AsymmetricLimbModel`
+      - Any
+      - von Paris et al. (2016); Espinoza & Jones (2021)
     * - :class:`~pytransit.models.ma_quadratic.QuadraticModel`
       - Quadratic
       - Mandel & Agol (ApJ 580, L171, 2002)
@@ -116,6 +122,7 @@ The catalogue
     roadrunner
     tsmodel
     opmodel
+    almodel
 
 .. toctree::
     :maxdepth: 2

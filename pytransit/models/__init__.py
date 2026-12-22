@@ -17,6 +17,7 @@
 from .transitmodel import TransitModel  # noqa
 from .roadrunner.rrmodel import RoadRunnerModel
 from .roadrunner.opmodel import OblatePlanetModel
+from .roadrunner.almodel import AsymmetricLimbModel
 from .roadrunner.tsmodel import TransmissionSpectroscopyModel
 from .roadrunner.esmodel import EclipseSpectroscopyModel
 

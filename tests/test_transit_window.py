@@ -24,7 +24,7 @@ largest radius ratio of the passbands.
 import pytest
 from numpy import pi, array, arange, linspace, concatenate, repeat, tile, full, atleast_2d
 
-from pytransit import (UniformModel, QPower2Model, RoadRunnerModel, OblatePlanetModel,
+from pytransit import (UniformModel, QPower2Model, RoadRunnerModel, OblatePlanetModel, AsymmetricLimbModel,
                        TransmissionSpectroscopyModel, GravityDarkenedModel)
 from pytransit.contamination.filter import BoxcarFilter
 
@@ -98,7 +98,8 @@ def _rrmodel_cl():
 # Model constructors, and the parameters between the radius ratio and the limb darkening coefficients.
 ROADRUNNER_MODELS = {'RoadRunnerModel': (lambda: RoadRunnerModel('quadratic'), ()),
                      'RoadRunnerModelCL': (_rrmodel_cl, ()),
-                     'OblatePlanetModel': (lambda: OblatePlanetModel('quadratic'), (0.1, 0.3))}
+                     'OblatePlanetModel': (lambda: OblatePlanetModel('quadratic'), (0.1, 0.3)),
+                     'AsymmetricLimbModel': (lambda: AsymmetricLimbModel('quadratic'), (0.04, 0.3))}
 
 
 class TestLargestRadiusRatioSetsTheWindow:

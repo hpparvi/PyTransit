@@ -35,6 +35,9 @@ Transit models
     * - `OblatePlanetModel`
       - ``from pytransit import OPModel``
       - :doc:`../models/opmodel`
+    * - `AsymmetricLimbModel`
+      - ``from pytransit import AsymmetricLimbModel``
+      - :doc:`../models/almodel`
     * - `EclipseModel`
       - ``from pytransit import EclipseModel``
       - :doc:`../models/eclipse`
