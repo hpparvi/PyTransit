@@ -18,12 +18,50 @@ from typing import List, Optional, Union
 from warnings import catch_warnings, simplefilter
 
 import pyopencl as cl
-from numpy import asarray, atleast_1d, float32, float64, ndarray, uint32
+from meepmeep.backends.numba.point2d import bounding_box, solve2d
+from numba import njit
+from numpy import (ascontiguousarray, asarray, atleast_1d, empty, float32, float64, isfinite, nan,
+                   ndarray, uint32, zeros)
 from pyopencl import CompilerWarning
 
+from .roadrunner.common import radius_ratio_array
 from .transitmodel import TransitModel
 
-__all__ = ['OpenCLTransitModel', 'build_program', 'dtype_for_precision']
+__all__ = ['OpenCLTransitModel', 'build_program', 'dtype_for_precision', 'expansion_arrays', 'valid_orbits']
+
+
+def valid_orbits(p, a, i, e, w) -> ndarray:
+    """Whether each orbit can be evaluated: every parameter is finite, a > 1, and 0 <= e < 1."""
+    return isfinite(p) & isfinite(a) & isfinite(i) & isfinite(e) & isfinite(w) & (a > 1.0) & (e >= 0.0) & (e < 1.0)
+
+
+@njit(cache=True)
+def expansion_arrays(valid, p, a, i, e, w, kmax, exptimes):
+    """Taylor series coefficients for the sky position, and the transit bounding boxes.
+
+    A port of the orbit half of `model_full.rr_precompute`, so that both backends evaluate the
+    same expansion. The orbits are solved on the host in double precision whatever the precision
+    of the device, which then only evaluates the polynomials. Compiled because the loop over the
+    parameter vectors is otherwise a Python loop over `solve2d`, whose dispatch overhead dominates
+    the whole evaluation for a large population: ~6 ms for a thousand parameter vectors, against
+    ~7 ms for everything else.
+
+    Returns the ``(npv, 2, 5)`` coefficients and the ``(npv, nlc, 2)`` bounding boxes. The bounding
+    boxes of an invalid parameter vector are NaN.
+    """
+    npv, nlc = p.size, exptimes.size
+    xyc = zeros((npv, 2, 5))
+    bbs = zeros((npv, nlc, 2))
+    for ipv in range(npv):
+        if not valid[ipv]:
+            bbs[ipv] = nan
+            continue
+        xyc[ipv] = solve2d(0.0, p[ipv], a[ipv], i[ipv], e[ipv], w[ipv])
+        bt1, bt4 = bounding_box(kmax[ipv], xyc[ipv])
+        for ilc in range(nlc):
+            bbs[ipv, ilc, 0] = bt1 - (0.003 + exptimes[ilc])
+            bbs[ipv, ilc, 1] = bt4 + (0.003 + exptimes[ilc])
+    return xyc, bbs
 
 
 def dtype_for_precision(ctx, precision: str):
@@ -128,3 +166,54 @@ class OpenCLTransitModel(TransitModel):
 
     def _on_data_set(self) -> None:
         """Invalidate whatever the model derives from the data. Does nothing by default."""
+
+    @staticmethod
+    def _parameter_vectors(k, t0, p, a, i, e, w) -> ndarray:
+        """Pack the parameters into a double precision array with rows ``[k_0, ..., k_n, t0, p, a, i, e, w]``."""
+        npv = max(atleast_1d(t0).size, atleast_1d(p).size)
+        k = radius_ratio_array(k, npv)
+        nk = k.shape[1]
+        pvp = empty((npv, nk + 6))
+        pvp[:, :nk] = k
+        for j, x in enumerate((t0, p, a, i, 0.0 if e is None else e, 0.0 if w is None else w)):
+            pvp[:, nk + j] = x
+        return pvp
+
+    def _limb_darkening_coefficients(self, ldc, npv: int) -> ndarray:
+        """The limb darkening coefficients as a ``(npv, 2 * npb)`` array."""
+        ldc = asarray(ldc, dtype=float64)
+        shape = npv, 2 * int(self.npb)
+        if ldc.size != shape[0] * shape[1]:
+            raise ValueError(f"Expected {shape[1]} limb darkening coefficients for each of the {npv} parameter vectors, "
+                             f"got an array with a shape {ldc.shape}.")
+        return ldc.reshape(shape)
+
+    def _upload(self, name: str, values: ndarray) -> None:
+        """Copy an array to the buffer called `name` in the device precision, reallocating it if the size changes."""
+        values = ascontiguousarray(values, self.dtype)
+        buffer = getattr(self, name, None)
+        if buffer is None or buffer.size != values.nbytes:
+            if buffer is not None:
+                buffer.release()
+            flags = cl.mem_flags.READ_ONLY | cl.mem_flags.COPY_HOST_PTR
+            setattr(self, name, cl.Buffer(self.ctx, flags, hostbuf=values))
+        else:
+            cl.enqueue_copy(self.queue, buffer, values)
+
+    def _upload_orbits(self, pvp: ndarray) -> None:
+        """Solve the orbits of a parameter vector array and upload the expansions and the transit windows."""
+        ks, (p, a, i, e, w) = pvp[:, :-6], pvp[:, -5:].T.copy()
+        valid = valid_orbits(p, a, i, e, w) & isfinite(ks).all(1)
+        xyc, bbs = expansion_arrays(valid, p, a, i, e, w, ks.max(1), asarray(self.exptimes, dtype=float64))
+        self._upload('_b_xyc', xyc)
+        self._upload('_b_bbs', bbs)
+
+    def _allocate_flux(self, flux: Optional[ndarray], buffer, npv: int):
+        """The host array and the device buffer for the fluxes, reallocated if their shape has changed."""
+        shape = npv, self.npt
+        if flux is None or flux.shape != shape:
+            if buffer is not None:
+                buffer.release()
+            flux = zeros(shape, self.dtype)
+            buffer = cl.Buffer(self.ctx, cl.mem_flags.READ_WRITE, flux.nbytes)
+        return flux, buffer

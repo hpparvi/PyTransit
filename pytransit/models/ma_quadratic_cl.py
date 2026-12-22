@@ -34,12 +34,11 @@ import pyopencl as cl
 from meepmeep.backends.opencl import build_options, read_kernel_source
 
 
-from numpy import array, uint32, int32, asarray, zeros, ones, unique, atleast_1d, atleast_2d, squeeze, ndarray, empty, \
-    concatenate
+from numpy import asarray, atleast_2d, empty, float64, int32, isfinite, ndarray, squeeze, uint32, zeros
 
 from .numba.ma_quadratic_nb import calculate_interpolation_tables
 from ._deprecation import deprecated_evaluation_method
-from .opencltransitmodel import OpenCLTransitModel, build_program, dtype_for_precision
+from .opencltransitmodel import OpenCLTransitModel, build_program, dtype_for_precision, expansion_arrays, valid_orbits
 
 
 class QuadraticModelCL(OpenCLTransitModel):
@@ -104,12 +103,10 @@ class QuadraticModelCL(OpenCLTransitModel):
         self.nz    = int32(nz)
         self.nptb  = 0
         self.npb   = 0
-        self.u     = np.array([])
         self.f     = None
         self.k0, self.k1 = map(self.dtype, self.kt[[0,-1]])
         self.dk = self.dtype(self.kt[1]-self.kt[0])
         self.dz = self.dtype(self.zt[1]-self.zt[0])
-        self.pv = array([])
 
         mf = cl.mem_flags
 
@@ -125,7 +122,6 @@ class QuadraticModelCL(OpenCLTransitModel):
         self.pbids = None
         self.nsamples = None
         self.exptimes = None
-        self.vajs:     Optional[ndarray] = None
 
         # Declare the buffers for the ld coefficients, time, and flux arrays. These will
         # be initialised when the model is first evaluated, and reinitialised if the
@@ -135,14 +131,19 @@ class QuadraticModelCL(OpenCLTransitModel):
         self._b_time = None    # Time buffer
         self._b_f = None       # Flux buffer
         self._b_p = None       # Parameter vector buffer
-        self._b_vajs = None
+        self._b_epochs = None  # Transit centres and periods per light curve
+        self._b_xyc = None     # Orbit expansion coefficients
+        self._b_bbs = None     # Transit windows
 
         self._time_id = None   # Time array ID
 
         opencl_pkg = files('pytransit.models.opencl')
         orbits_src = opencl_pkg.joinpath('orbits.cl').read_text()
         model_src = opencl_pkg.joinpath('ma_quadratic.cl').read_text()
-        self.prg = build_program(self.ctx, read_kernel_source('common.cl') + orbits_src + model_src, build_options(precision))
+        source = read_kernel_source('point2d.cl') + orbits_src + model_src
+        self.prg = build_program(self.ctx, source, build_options(precision))
+        self._k_flux = self.prg.ma_eccentric_pop
+        self._k_flux_ttv = self.prg.ma_eccentric_pop_ttv
 
     def evaluate(self, k: Union[float, ndarray], ldc: ndarray, t0: Union[float, ndarray], p: Union[float, ndarray],
                  a: Union[float, ndarray], i: Union[float, ndarray], e: Union[float, ndarray] = None,
@@ -179,78 +180,7 @@ class QuadraticModelCL(OpenCLTransitModel):
         ndarray
             Modelled flux either as a 1D or 2D ndarray.
         """
-        npv = 1 if isinstance(p, float) else len(p)
-        k = asarray(k)
-
-        if npv == 1:
-            nk = k.size
-        else:
-            if k.ndim == 1:
-                k = k.reshape([npv, 1])
-                nk = 1
-            else:
-                nk = k.shape[1]
-
-        if e is None:
-            e, w = 0.0, 0.0
-
-        pvp = empty((npv, nk + 6), dtype=self.dtype)
-        pvp[:, :nk] = k
-        pvp[:, nk] = t0
-        pvp[:, nk + 1] = p
-        pvp[:, nk + 2] = a
-        pvp[:, nk + 3] = i
-        pvp[:, nk + 4] = e
-        pvp[:, nk + 5] = w
-
-        ldc = atleast_2d(ldc).astype(self.dtype)
-        self.npv = uint32(pvp.shape[0])
-        self.spv = uint32(pvp.shape[1])
-
-        if ldc.ndim == 3:
-            ldc = ldc.reshape([npv, -1])
-
-        # Release and reinitialise the GPU buffers if the sizes of the time or
-        # limb darkening coefficient arrays change.
-        if (ldc.size != self.u.size) or (pvp.size != self.pv.size):
-            assert self.npb == ldc.shape[1] // 2
-
-            if self._b_f is not None:
-                self._b_f.release()
-                self._b_u.release()
-                self._b_p.release()
-                self._b_vajs.release()
-
-            self.pv = zeros(pvp.shape, self.dtype)
-            self.u = zeros((self.npv, 2 * self.npb), self.dtype)
-            self.f = zeros((self.npv, self.nptb), self.dtype)
-            self.vajs = zeros((self.npv, 9), self.dtype)
-
-            mf = cl.mem_flags
-            self._b_f = cl.Buffer(self.ctx, mf.WRITE_ONLY, self.time.nbytes * self.npv)
-            self._b_u = cl.Buffer(self.ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=self.u)
-            self._b_p = cl.Buffer(self.ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=self.pv)
-            self._b_vajs = cl.Buffer(self.ctx, mf.READ_WRITE, self.dtype().nbytes*self.npv*9)
-
-        # Copy the limb darkening coefficient array to the GPU
-        cl.enqueue_copy(self.queue, self._b_u, ldc)
-
-        # Copy the parameter vector to the GPU
-        self.pv[:] = pvp
-        cl.enqueue_copy(self.queue, self._b_p, self.pv)
-
-        self.prg.vajs_from_paiew_v(self.queue, (self.npv, ), None, self.spv, self._b_p, self._b_vajs)
-        self.prg.ma_eccentric_pop(self.queue, (self.npv, self.nptb), None, self._b_time, self._b_lcids, self._b_pbids,
-                                  self._b_p, self._b_u,
-                                  self._b_ed, self._b_le, self._b_ld, self._b_nsamples, self._b_etimes, self._b_vajs,
-                                  self.k0, self.k1, self.nk, self.nz, self.dk, self.dz,
-                                  self.spv, self.nlc, self.npb, self._b_f)
-
-        if copy:
-            cl.enqueue_copy(self.queue, self.f, self._b_f)
-            return squeeze(self.f)
-        else:
-            return None
+        return self._evaluate_pv(self._parameter_vectors(k, t0, p, a, i, e, w), ldc, copy)
 
     @deprecated_evaluation_method()
     def evaluate_ps(self, k: Union[float, ndarray], ldc: ndarray, t0: float, p: float, a: float, i: float,
@@ -281,11 +211,7 @@ class QuadraticModelCL(OpenCLTransitModel):
         ndarray
             Modelled flux as a 1D ndarray.
         """
-        if isinstance(k, float):
-            pv = array([[k, t0, p, a, i, e, w]], self.dtype)
-        else:
-            pv = concatenate([k, [t0, p, a, i, e, w]]).astype(self.dtype)
-        return self._evaluate_pv(pv, ldc, copy)
+        return self._evaluate_pv(self._parameter_vectors(k, t0, p, a, i, e, w), ldc, copy)
 
     @deprecated_evaluation_method()
     def evaluate_pv(self, pvp: ndarray, ldc: ndarray, copy: bool = True):
@@ -316,49 +242,20 @@ class QuadraticModelCL(OpenCLTransitModel):
     def _evaluate_pv(self, pvp: ndarray, ldc: ndarray, copy: bool = True):
         # Implementation shared with the supported `evaluate` method, so that calling
         # `evaluate` does not raise the deprecation warning.
-        pvp = atleast_2d(pvp)
-        ldc = atleast_2d(ldc).astype(self.dtype)
+        pvp = atleast_2d(asarray(pvp, dtype=float64))
+        ldc = self._limb_darkening_coefficients(ldc, pvp.shape[0])
         self.npv = uint32(pvp.shape[0])
         self.spv = uint32(pvp.shape[1])
 
-        if pvp.shape[0] != ldc.shape[0]:
-            raise ValueError("The parameter array and the ldc array have incompatible dimensions.")
+        self._upload('_b_p', pvp)
+        self._upload('_b_u', ldc)
+        self._upload_orbits(pvp)
+        self.f, self._b_f = self._allocate_flux(self.f, self._b_f, pvp.shape[0])
 
-        # Release and reinitialise the GPU buffers if the sizes of the time or
-        # limb darkening coefficient arrays change.
-        if (ldc.size != self.u.size) or (pvp.size != self.pv.size):
-            assert self.npb == ldc.shape[1] // 2
-
-            if self._b_f is not None:
-                self._b_f.release()
-                self._b_u.release()
-                self._b_p.release()
-                self._b_vajs.release()
-
-            self.pv = zeros(pvp.shape, self.dtype)
-            self.u = zeros((self.npv, 2 * self.npb), self.dtype)
-            self.f = zeros((self.npv, self.nptb), self.dtype)
-            self.vajs = zeros((self.npv, 9), self.dtype)
-
-            mf = cl.mem_flags
-            self._b_f = cl.Buffer(self.ctx, mf.WRITE_ONLY, self.time.nbytes * self.npv)
-            self._b_u = cl.Buffer(self.ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=self.u)
-            self._b_p = cl.Buffer(self.ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=self.pv)
-            self._b_vajs = cl.Buffer(self.ctx, mf.READ_WRITE, self.dtype().nbytes*self.npv*9)
-
-        # Copy the limb darkening coefficient array to the GPU
-        cl.enqueue_copy(self.queue, self._b_u, ldc)
-
-        # Copy the parameter vector to the GPU
-        self.pv[:] = pvp
-        cl.enqueue_copy(self.queue, self._b_p, self.pv)
-
-        self.prg.vajs_from_paiew_v(self.queue, (self.npv, ), None, self.spv, self._b_p, self._b_vajs)
-        self.prg.ma_eccentric_pop(self.queue, (self.npv, self.nptb), None, self._b_time, self._b_lcids, self._b_pbids,
-                                  self._b_p, self._b_u,
-                                  self._b_ed, self._b_le, self._b_ld, self._b_nsamples, self._b_etimes, self._b_vajs,
-                                  self.k0, self.k1, self.nk, self.nz, self.dk, self.dz,
-                                  self.spv, self.nlc, self.npb, self._b_f)
+        self._k_flux(self.queue, self.f.shape, None, self._b_time, self._b_lcids, self._b_pbids, self._b_p, self._b_u,
+                     self._b_ed, self._b_le, self._b_ld, self.k0, self.k1, self.nk, self.nz, self.dk, self.dz,
+                     self._b_nsamples, self._b_etimes, self._b_xyc, self._b_bbs,
+                     self.spv, self.nlc, self.npb, self._b_f)
 
         if copy:
             cl.enqueue_copy(self.queue, self.f, self._b_f)
@@ -397,53 +294,36 @@ class QuadraticModelCL(OpenCLTransitModel):
         ndarray
             Modelled flux with a shape ``(npv, npt)``.
         """
-        pvp = atleast_2d(pvp)
-        ldc = atleast_2d(ldc).astype(self.dtype)
-        self.npv = uint32(pvp.shape[0])
-        self.spv = uint32(pvp.shape[1])
+        pvp = atleast_2d(asarray(pvp, dtype=float64))
+        npv, nlc = pvp.shape[0], int(self.nlc)
+        npar = 2 * nlc + 3 if tdv else nlc + 4
+        if pvp.shape[1] != npar:
+            raise ValueError(f"Expected {npar} parameters for {nlc} light curves, got {pvp.shape[1]}.")
+        ldc = self._limb_darkening_coefficients(ldc, npv)
 
-        # Release and reinitialise the GPU buffers if the sizes of the time or
-        # limb darkening coefficient arrays change.
-        if (ldc.size != self.u.size) or (pvp.size != self.pv.size):
-            assert self.npb == ldc.shape[1] // 2
+        k, a, i = pvp[:, 0].copy(), pvp[:, -2].copy(), pvp[:, -1].copy()
+        epochs = empty((npv, nlc, 2))                 # Transit centres and periods
+        epochs[:, :, 0] = pvp[:, 1:1 + nlc]
+        epochs[:, :, 1] = pvp[:, 1 + nlc:-2]
+        exptimes = asarray(self.exptimes, dtype=float64)
+        xyc, bbs, ew = empty((npv, nlc, 2, 5)), empty((npv, nlc, 2)), zeros(npv)
+        for ilc in range(nlc):
+            p = epochs[:, ilc, 1].copy()
+            valid = valid_orbits(p, a, i, ew, ew) & isfinite(k)
+            xyc[:, ilc], bbs[:, ilc:ilc + 1] = expansion_arrays(valid, p, a, i, ew, ew, k, exptimes[ilc:ilc + 1])
 
-            if self._b_f is not None:
-                self._b_f.release()
-                self._b_u.release()
-                self._b_p.release()
+        self._upload('_b_p', k)
+        self._upload('_b_epochs', epochs)
+        self._upload('_b_u', ldc)
+        self._upload('_b_xyc', xyc)
+        self._upload('_b_bbs', bbs)
+        self.f, self._b_f = self._allocate_flux(self.f, self._b_f, npv)
 
-            self.pv = zeros(pvp.shape, self.dtype)
-            self.u  = zeros((self.npv, 2*self.npb), self.dtype)
-            self.f  = zeros((self.npv, self.time.size), self.dtype)
-
-            mf = cl.mem_flags
-            self._b_f   = cl.Buffer(self.ctx, mf.WRITE_ONLY, self.time.nbytes * self.npv)
-            self._b_u   = cl.Buffer(self.ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=self.u)
-            self._b_p   = cl.Buffer(self.ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=self.pv)
-
-        # Copy the limb darkening coefficient array to the GPU
-        cl.enqueue_copy(self.queue, self._b_u, ldc)
-
-        # Copy the parameter vector to the GPU
-        self.pv[:] = pvp
-        cl.enqueue_copy(self.queue, self._b_p, self.pv)
-
-        if tdv:
-            self.prg.ma_eccentric_pop_tdv(self.queue, (self.npv, self.nptb), None, self._b_time, self._b_lcids,
-                                          self._b_pbids,
-                                          self._b_p, self._b_u,
-                                          self._b_ed, self._b_le, self._b_ld, self._b_nsamples, self._b_etimes,
-                                          self.k0, self.k1, self.nk, self.nz, self.dk, self.dz,
-                                          self.spv, self.nlc, self.npb, self._b_f)
-        else:
-            self.prg.ma_eccentric_pop_ttv(self.queue, (self.npv, self.nptb), None,
-                                          self._b_time, self._b_lcids, self._b_pbids,
-                                          self._b_p, self._b_u,
-                                          self._b_ed, self._b_le, self._b_ld,
-                                          self._b_nsamples, self._b_etimes,
-                                          self.k0, self.k1, self.nk, self.nz, self.dk, self.dz,
-                                          self.spv, self.nlc, self.npb,
-                                          self._b_f)
+        self._k_flux_ttv(self.queue, self.f.shape, None, self._b_time, self._b_lcids, self._b_pbids,
+                         self._b_p, self._b_epochs, self._b_u,
+                         self._b_ed, self._b_le, self._b_ld, self.k0, self.k1, self.nk, self.nz, self.dk, self.dz,
+                         self._b_nsamples, self._b_etimes, self._b_xyc, self._b_bbs,
+                         self.nlc, self.npb, self._b_f)
 
         if copy:
             cl.enqueue_copy(self.queue, self.f, self._b_f)

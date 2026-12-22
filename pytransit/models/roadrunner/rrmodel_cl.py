@@ -19,7 +19,7 @@ from warnings import warn
 
 import pyopencl as cl
 
-from numpy import (array, uint32, float32, float64, int32, asarray, ascontiguousarray, zeros, ones,
+from numpy import (array, uint32, float64, int32, asarray, ascontiguousarray, zeros, ones,
                    unique, atleast_1d, atleast_2d, squeeze, ndarray,
                    concatenate, empty, linspace, sqrt, pi, isnan, isscalar, trapezoid)
 
@@ -29,39 +29,14 @@ from ..limb_darkening import (ld_uniform, ldi_uniform, ld_linear, ldi_linear, ld
                               ld_square_root, ldi_square_root, ld_logarithmic, ldi_logarithmic,
                               ld_exponential, ldi_exponential, ld_power_2, ldi_power_2, ld_power_2_pm, ldi_power_2_pm,
                               evaluate_ld, evaluate_ldi, check_ld_function)
-from ..opencltransitmodel import OpenCLTransitModel, build_program, dtype_for_precision
+from ..opencltransitmodel import OpenCLTransitModel, build_program, dtype_for_precision, expansion_arrays, valid_orbits
 from .._deprecation import deprecated_evaluation_method
-from numba import njit
-from meepmeep.backends.numba.point2d import solve2d, bounding_box
 from meepmeep.backends.opencl import read_kernel_source, build_options
 
 from .common import quadrature_rules, profile_grid, radius_ratio_array, CUBIC_MATRICES
 
 
 __all__ = ['RoadRunnerModelCL']
-
-
-@njit(cache=True)
-def _expansion_arrays(valid, p, a, i, e, w, kmax, exptimes):
-    """Taylor series coefficients for the sky position, and the transit bounding boxes.
-
-    A port of the orbit half of `model_full.rr_precompute`, so that both backends evaluate the
-    same expansion. Compiled because the loop over the parameter vectors is otherwise a Python
-    loop over `solve2d`, whose dispatch overhead dominates the whole evaluation for a large
-    population: ~6 ms for a thousand parameter vectors, against ~7 ms for everything else.
-    """
-    npv, nlc = p.size, exptimes.size
-    xyc = zeros((npv, 2, 5))
-    bbs = zeros((npv, nlc, 2))
-    for ipv in range(npv):
-        if not valid[ipv]:
-            continue
-        xyc[ipv] = solve2d(0.0, p[ipv], a[ipv], i[ipv], e[ipv], w[ipv])
-        bt1, bt4 = bounding_box(kmax[ipv], xyc[ipv])
-        for ilc in range(nlc):
-            bbs[ipv, ilc, 0] = bt1 - (0.003 + exptimes[ilc])
-            bbs[ipv, ilc, 1] = bt4 + (0.003 + exptimes[ilc])
-    return xyc, bbs
 
 
 class RoadRunnerModelCL(OpenCLTransitModel):
@@ -513,16 +488,14 @@ class RoadRunnerModelCL(OpenCLTransitModel):
         # Radius ratios per passband, and the parameter vector validity as in the Numba model
         ks = empty((npv, npb), self.dtype)
         ks[:, :] = pvp[:, :nk]
-        a, e = pvp[:, nk + 2], pvp[:, nk + 4]
-        valid = ~(isnan(a) | (a <= 1.0) | (e < 0.0) | isnan(ldp[:, 0, 0])) & ((ks > 0.0) & (ks <= 1.0)).all(1)
-
         # Taylor series expansion of the sky position and the transit bounding box, computed as
         # `model_full.rr_precompute` computes them so that both backends evaluate the same orbit.
         # The solvers and the expansion point placement stay on the host by MeepMeep's contract;
         # the device only evaluates the polynomial.
         orb = [ascontiguousarray(pvp[:, nk + j], float64) for j in range(1, 6)]
-        xyc, bbs = _expansion_arrays(valid, *orb, ks.max(1).astype(float64),
-                                     asarray(self.exptimes, dtype=float64))
+        valid = valid_orbits(*orb) & ~isnan(ldp[:, 0, 0]) & ((ks > 0.0) & (ks <= 1.0)).all(1)
+        xyc, bbs = expansion_arrays(valid, *orb, ks.max(1).astype(float64),
+                                    asarray(self.exptimes, dtype=float64))
 
         cl.enqueue_copy(self.queue, self._b_ks, ks)
         cl.enqueue_copy(self.queue, self._b_ldp, ldp.astype(self.dtype))

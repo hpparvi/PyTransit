@@ -36,7 +36,7 @@ from typing import Union, Optional
 
 import pyopencl as cl
 from meepmeep.backends.opencl import build_options, read_kernel_source
-from numpy import array, uint32, asarray, zeros, ones, unique, atleast_1d, atleast_2d, squeeze, ndarray, empty, concatenate
+from numpy import asarray, atleast_2d, float64, ndarray, squeeze, uint32
 from ._deprecation import deprecated_evaluation_method
 from .opencltransitmodel import OpenCLTransitModel, build_program, dtype_for_precision
 
@@ -87,22 +87,23 @@ class UniformModelCL(OpenCLTransitModel):
         self.pbids:    ndarray = None       # Passband indices
         self.nsamples: ndarray = None       # Number of samples per light curve
         self.exptimes: ndarray = None       # Exposure times per light curve
-        self.vajs:     ndarray = None
-        self.pv:       ndarray = array([])  # Parameter vector array
 
         # Declare the buffers
         # --------------------
         self._b_time = None    # Buffer for the mid-exposure times
         self._b_flux = None    # Buffer for the model flux values
         self._b_pv   = None    # Parameter vector buffer
-        self._b_vajs = None
+        self._b_xyc  = None    # Orbit expansion coefficients
+        self._b_bbs  = None    # Transit windows
 
         # Build the program
         # -----------------
         opencl_pkg = files('pytransit.models.opencl')
         orbits_src = opencl_pkg.joinpath('orbits.cl').read_text()
         model_src = opencl_pkg.joinpath('ma_uniform.cl').read_text()
-        self.prg = build_program(self.ctx, read_kernel_source('common.cl') + orbits_src + model_src, build_options(precision))
+        source = read_kernel_source('point2d.cl') + orbits_src + model_src
+        self.prg = build_program(self.ctx, source, build_options(precision))
+        self._k_flux = self.prg.uniform_eccentric_pop
 
 
     def evaluate(self, k: Union[float, ndarray], t0: Union[float, ndarray], p: Union[float, ndarray],
@@ -138,28 +139,7 @@ class UniformModelCL(OpenCLTransitModel):
         ndarray
             Modelled flux either as a 1D or 2D ndarray.
         """
-        npv = 1 if isinstance(t0, float) else len(t0)
-        k = asarray(k)
-
-        if k.size == 1:
-            nk = 1
-        elif npv == 1:
-            nk = k.size
-        else:
-            nk = k.shape[1]
-
-        if e is None:
-            e, w = 0.0, 0.0
-
-        pvp = empty((npv, nk + 6), dtype=self.dtype)
-        pvp[:, :nk] = k
-        pvp[:, nk] = t0
-        pvp[:, nk + 1] = p
-        pvp[:, nk + 2] = a
-        pvp[:, nk + 3] = i
-        pvp[:, nk + 4] = e
-        pvp[:, nk + 5] = w
-        return self._evaluate_pv(pvp, copy)
+        return self._evaluate_pv(self._parameter_vectors(k, t0, p, a, i, e, w), copy)
 
     @deprecated_evaluation_method()
     def evaluate_ps(self, k, t0, p, a, i, e=0., w=0., copy=True):
@@ -193,11 +173,7 @@ class UniformModelCL(OpenCLTransitModel):
         ndarray
           Modelled flux as a 1D ndarray.
         """
-        if isinstance(k, float):
-            pv = array([[k, t0, p, a, i, e, w]], self.dtype)
-        else:
-            pv = concatenate([k, [t0, p, a, i, e, w]]).astype(self.dtype)
-        return self._evaluate_pv(pv, copy)
+        return self._evaluate_pv(self._parameter_vectors(k, t0, p, a, i, e, w), copy)
 
     @deprecated_evaluation_method()
     def evaluate_pv(self, pvp, copy=True):
@@ -228,32 +204,17 @@ class UniformModelCL(OpenCLTransitModel):
     def _evaluate_pv(self, pvp, copy=True):
         # Implementation shared with the supported `evaluate` method, so that calling
         # `evaluate` does not raise the deprecation warning.
-        pvp = atleast_2d(pvp)
+        pvp = atleast_2d(asarray(pvp, dtype=float64))
         self.npv = uint32(pvp.shape[0])
         self.spv = uint32(pvp.shape[1])
 
-        if pvp.size != self.pv.size:
-            if self._b_flux is not None:
-                self._b_flux.release()
-                self._b_pv.release()
-                self._b_vajs.release()
+        self._upload('_b_pv', pvp)
+        self._upload_orbits(pvp)
+        self.flux, self._b_flux = self._allocate_flux(self.flux, self._b_flux, pvp.shape[0])
 
-            self.pv = zeros(pvp.shape, self.dtype)
-            self.flux = zeros((self.npv, self.nptb), self.dtype)
-            self.vajs = zeros((self.npv, 9), self.dtype)
-
-            mf = cl.mem_flags
-            self._b_flux = cl.Buffer(self.ctx, mf.WRITE_ONLY, self.time.nbytes * self.npv)
-            self._b_pv = cl.Buffer(self.ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=self.pv)
-            self._b_vajs = cl.Buffer(self.ctx, mf.READ_WRITE, self.dtype().nbytes*self.npv*9)
-
-        self.pv[:] = pvp
-        cl.enqueue_copy(self.queue, self._b_pv, self.pv)
-
-        self.prg.vajs_from_paiew_v(self.queue, (self.npv, ), None, self.spv, self._b_pv, self._b_vajs)
-        self.prg.uniform_eccentric_pop(self.queue, (self.npv, self.nptb), None, self._b_time, self._b_lcids, self._b_pbids,
-                                  self._b_pv, self._b_nsamples, self._b_etimes, self._b_vajs,
-                                  self.spv, self.nlc, self.npb, self._b_flux)
+        self._k_flux(self.queue, self.flux.shape, None, self._b_time, self._b_lcids, self._b_pbids, self._b_pv,
+                     self._b_nsamples, self._b_etimes, self._b_xyc, self._b_bbs,
+                     self.spv, self.nlc, self.npb, self._b_flux)
 
         if copy:
             cl.enqueue_copy(self.queue, self.flux, self._b_flux)

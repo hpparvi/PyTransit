@@ -1,20 +1,4 @@
-/*  Requires MeepMeep's `common.cl`, which the host prepends: it supplies the fp64 pragma, the
- *  constants `PI_R`, `TWO_PI_R`, and `HALF_PI_R`, and the Kepler solver. The floating point type is
- *  set by a -DREAL= build option, with USE_FP64 defined alongside -DREAL=double. Every floating
- *  point literal is cast to REAL, because a bare literal is a double in C.
- */
-
-REAL z_circular(const REAL t, const REAL t0, const REAL p, const REAL a, const REAL i, const REAL eclipse){
-    // ``eclipse`` should be -(REAL)1.0 for an eclipse and (REAL)1.0 for a transit
-    REAL cosph = cos(TWO_PI_R*(t-t0)/p);
-    REAL sini = sin(i);
-    if (eclipse * sign(cosph) > (REAL)0.0){
-        return sign(cosph) * a*sqrt((REAL)1.0 - cosph*cosph*sini*sini);
-    }
-    else{
-        return -(REAL)1.0;
-    }
-}
+/*  Requires MeepMeep's `common.cl` and `point2d.cl`, and `orbits.cl`, which the host prepends. */
 
 REAL eval_ma_ip(const REAL z, __global const REAL *u,
 		 __global const REAL *edt, __global const REAL *let, __global const REAL *ldt,
@@ -67,125 +51,98 @@ REAL eval_ma_ip(const REAL z, __global const REAL *u,
   }
 }
 
+/* The transit model for a population of parameter vectors with a global size (npv, npt).
 
+   The rows of `pv_pop` are [k_0, ..., k_(nk-1), t0, p, a, i, e, w]. */
 __kernel void ma_eccentric_pop(__global const REAL *times, __global const uint *lcids, __global const uint *pbids,
-         __global const REAL *pv_pop, __global const REAL *ldc_pop,
-		 __global const REAL *edt, __global const REAL *let, __global const REAL *ldt,
-		 __global const uint *nss, __global const REAL *exptimes,  __global const REAL *vajs,
-         REAL k0, REAL k1, uint nk, uint nz, REAL dk, REAL dz,
-         uint pv_length, uint nlc, uint npb,
-         __global REAL *flux){
+                     __global const REAL *pv_pop,
+                     __global const REAL *ldc_pop,  /* (npv, 2 * npb) */
+                     __global const REAL *edt, __global const REAL *let, __global const REAL *ldt,
+                     const REAL k0, const REAL k1, const uint nk, const uint nz, const REAL dk, const REAL dz,
+                     __global const uint *nss, __global const REAL *exptimes,
+                     __global const REAL *xyc,      /* (npv, 2, 5)   */
+                     __global const REAL *bbs,      /* (npv, nlc, 2) */
+                     const uint pv_length, const uint nlc, const uint npb,
+                     __global REAL *flux){
+    const uint i_pv = get_global_id(0);        /* parameter vector index */
+    const uint i_tm = get_global_id(1);        /* time vector index      */
+    const uint gid  = i_pv * get_global_size(1) + i_tm;
+    const uint lcid = lcids[i_tm];             /* light curve index      */
+    const uint pbid = pbids[lcid];             /* passband index         */
+    const uint nks  = pv_length - 6;           /* number of radius ratios */
 
-    uint i_tm = get_global_id(1);    // time vector index
-    uint n_tm = get_global_size(1);  // time vector size
-    uint i_pv = get_global_id(0);    // parameter vector index
-    uint n_pv = get_global_size(0);  // parameter vector population size
-    uint gid  = i_pv*n_tm + i_tm;    // global linear index
-    uint lcid = lcids[i_tm];         // light curve index
-    uint pbid = pbids[lcid];         // passband index
-    uint nks = pv_length - 6;
+    __global const REAL *ks = pv_pop + i_pv * pv_length;
+    __global const REAL *pv = ks + nks;
+    __global const REAL *c  = xyc + i_pv * 10;
+    __global const REAL *bb = bbs + (i_pv * nlc + lcid) * 2;
+    __global const REAL *ldc = ldc_pop + 2 * (npb * i_pv + pbid);
 
-    __global const REAL *ks  = &pv_pop[i_pv*pv_length];
-    __global const REAL *pv  = &pv_pop[i_pv*pv_length + nks];
-    __global const REAL *ldc = &ldc_pop[2*npb*i_pv + 2*pbid];
-    __global const REAL *tt = &vajs[i_pv*9];
-
-    uint ns = nss[lcid];
-    REAL exptime = exptimes[lcid];
-    REAL toffset, z;
-    REAL k = ks[0];
-
-    if (nks > 1){
-        if (pbid < nks){
-            k = ks[pbid];
-          }
-          else{
-              flux[gid] = NAN;
-              return;
-          }
+    /* The window of an invalid parameter vector is NaN. */
+    if (isnan(bb[0]) || (nks > 1 && pbid >= nks)){
+        flux[gid] = NAN;
+        return;
     }
 
-    REAL half_window_width = fmax((REAL)0.125, ((REAL)2.0 + k) / tt[1]);
-    REAL epoch = floor((times[i_tm] - pv[0] + (REAL)0.5 * pv[1]) / pv[1]);
-    REAL t = times[i_tm] - (pv[0] + epoch * pv[1]);
+    /* The expansion is valid only near the transit, and must not be evaluated outside the window. */
+    const REAL t = folded_time(times[i_tm], pv[0], pv[1]);
+    if (!(t >= bb[0] && t <= bb[1])){
+        flux[gid] = isnan(t) ? NAN : (REAL)1.0;
+        return;
+    }
 
-    if (fabs(t) > half_window_width){
-        flux[gid] = (REAL)1.0;
+    const REAL k = (nks > 1) ? ks[pbid] : ks[0];
+    const uint ns = nss[lcid];
+    REAL f = (REAL)0.0;
+    for (uint i = 0; i < ns; i++){
+        const REAL z = sep_c2(t + sample_offset(i, ns, exptimes[lcid]), c);
+        f += eval_ma_ip(z, ldc, edt, let, ldt, k, k0, k1, nk, nz, dk, dz);
     }
-    else{
-        flux[gid] = (REAL)0.0;
-        for(int i=1; i<ns+1; i++){
-            toffset = exptime * (((REAL) i - (REAL)0.5)/ (REAL) ns - (REAL)0.5);
-            z = z_taylor_tc(t+toffset, tt[0], tt[1], tt[2], tt[3], tt[4], tt[5], tt[6], tt[7], tt[8]);
-            flux[gid] += eval_ma_ip(z, ldc, edt, let, ldt, k, k0, k1, nk, nz, dk, dz);
-        }
-        flux[gid] /= (REAL) ns;
-    }
+    flux[gid] = f / (REAL) ns;
 }
 
+/* The transit model with a separate transit centre and period for each light curve.
 
+   The orbits are given per parameter vector and light curve, and `epochs` holds their transit centres
+   and periods. */
 __kernel void ma_eccentric_pop_ttv(__global const REAL *times, __global const uint *lcids, __global const uint *pbids,
-         __global const REAL *pv_pop, __global const REAL *ldc_pop,
-		 __global const REAL *edt, __global const REAL *let, __global const REAL *ldt,
-         __global const uint *nss, __global const REAL *exptimes,
-        REAL k0, REAL k1, uint nk, uint nz, REAL dk, REAL dz,
-        uint pv_length, uint nlc, uint npb,
-        __global REAL *flux){
+                     __global const REAL *ks,       /* (npv,)             */
+                     __global const REAL *epochs,   /* (npv, nlc, 2)      */
+                     __global const REAL *ldc_pop,  /* (npv, 2 * npb) */
+                     __global const REAL *edt, __global const REAL *let, __global const REAL *ldt,
+                     const REAL k0, const REAL k1, const uint nk, const uint nz, const REAL dk, const REAL dz,
+                     __global const uint *nss, __global const REAL *exptimes,
+                     __global const REAL *xyc,      /* (npv, nlc, 2, 5)   */
+                     __global const REAL *bbs,      /* (npv, nlc, 2)      */
+                     const uint nlc, const uint npb,
+                     __global REAL *flux){
+    const uint i_pv = get_global_id(0);        /* parameter vector index */
+    const uint i_tm = get_global_id(1);        /* time vector index      */
+    const uint gid  = i_pv * get_global_size(1) + i_tm;
+    const uint lcid = lcids[i_tm];             /* light curve index      */
+    const uint pbid = pbids[lcid];             /* passband index         */
+    const uint iorb = i_pv * nlc + lcid;       /* orbit index            */
 
-      uint i_tm = get_global_id(1);    // time vector index
-      uint n_tm = get_global_size(1);  // time vector size
-      uint i_pv = get_global_id(0);    // parameter vector index
-      uint n_pv = get_global_size(0);  // parameter vector population size
-      uint gid  = i_pv*n_tm + i_tm;    // global linear index
-      uint lcid = lcids[i_tm];         // light curve index
-      uint pbid = pbids[lcid];         // passband index
+    __global const REAL *c  = xyc + iorb * 10;
+    __global const REAL *bb = bbs + iorb * 2;
+    __global const REAL *ldc = ldc_pop + 2 * (npb * i_pv + pbid);
 
-      __global const REAL *pv  = &pv_pop[i_pv*pv_length];
-      __global const REAL *ldc = &ldc_pop[2*i_pv];
-      __global const REAL *pvo = &pv[1+nlc];
+    if (isnan(bb[0])){
+        flux[gid] = NAN;
+        return;
+    }
 
-      REAL toffset, z;
-      uint ns = nss[lcid];
-      REAL exptime = exptimes[lcid];
-      REAL k  = pv[0];
-      REAL tc = pv[1 + lcids[i_tm]];
+    const REAL t = folded_time(times[i_tm], epochs[2 * iorb], epochs[2 * iorb + 1]);
+    if (!(t >= bb[0] && t <= bb[1])){
+        flux[gid] = isnan(t) ? NAN : (REAL)1.0;
+        return;
+    }
 
-      flux[gid] = (REAL)0.0;
-      for(int i=1; i<ns+1; i++){
-        toffset = exptime * (((REAL) i - (REAL)0.5)/ (REAL) ns - (REAL)0.5);
-        z = z_circular(times[i_tm]+toffset, tc, pvo[0], pvo[1], pvo[2], (REAL)1.0);
-        flux[gid] += eval_ma_ip(z, ldc, edt, let, ldt, k, k0, k1, nk, nz, dk, dz);
-      }
-      flux[gid] /= (REAL) ns;
-}
-
-__kernel void ma_eccentric_pop_tdv(__global const REAL *times, __global const REAL *pv_pop,
-         __global const REAL *ldc_pop, __global const int *tid, const int ntr,
-		 __global const REAL *edt, __global const REAL *let, __global const REAL *ldt,
-		 const int nss, const REAL exptime, const REAL k0, const REAL k1,
-		 const uint nk, const uint nz, const REAL dk, const REAL dz, const uint pv_length, __global REAL *flux){
-
-      uint i_tm = get_global_id(1);    // time vector index
-      uint n_tm = get_global_size(1);  // time vector size
-      uint i_pv = get_global_id(0);    // parameter vector index
-      uint n_pv = get_global_size(0);  // parameter vector population size
-      uint gid  = i_pv*n_tm + i_tm;    // global linear index
-
-      __global const REAL *pv  = &pv_pop[i_pv*pv_length];
-      __global const REAL *ldc = &ldc_pop[2*i_pv];
-
-      REAL toffset, z;
-      REAL k   = pv[0];
-      REAL tc  = pv[1 + tid[i_tm]];
-      REAL pr  = pv[1 + ntr + tid[i_tm]];
-      REAL as  = pv[1 + 2*ntr];
-      REAL inc = pv[1 + 2*ntr + 1];
-
-      flux[gid] = (REAL)0.0;
-      for(int i=1; i<nss+1; i++){
-        toffset = exptime * (((REAL) i - (REAL)0.5)/ (REAL) nss - (REAL)0.5);
-        z = z_circular(times[i_tm]+toffset, tc, pr, as, inc, (REAL)1.0);
-        flux[gid] += eval_ma_ip(z, ldc, edt, let, ldt, k, k0, k1, nk, nz, dk, dz);
-      }
-      flux[gid] /= (REAL) nss;
+    const REAL k = ks[i_pv];
+    const uint ns = nss[lcid];
+    REAL f = (REAL)0.0;
+    for (uint i = 0; i < ns; i++){
+        const REAL z = sep_c2(t + sample_offset(i, ns, exptimes[lcid]), c);
+        f += eval_ma_ip(z, ldc, edt, let, ldt, k, k0, k1, nk, nz, dk, dz);
+    }
+    flux[gid] = f / (REAL) ns;
 }

@@ -114,12 +114,12 @@ Every OpenCL model can also compute in double precision:
 The model then returns the fluxes as ``float64`` and agrees with its CPU counterpart to better
 than 1 ppm on ordinary orbits. The device has to support double precision, and creating the model raises
 a ``RuntimeError`` if it does not. Most consumer GPUs do double precision arithmetic many times
-slower than single precision, so check that the accuracy is worth the cost. Some details to be
-aware of:
+slower than single precision, so check that the accuracy is worth the cost.
 
-- On wide orbits, the errors of the single precision `QuadraticModelCL` and `UniformModelCL` can
-  reach hundreds of ppm, because the orbit is lost to rounding. Double precision removes these
-  errors.
+The planet's orbit is not affected by the choice. All the models solve it on the CPU in double
+precision with the MeepMeep package, as the CPU models do, and the GPU only evaluates the resulting
+polynomial. Some details to be aware of:
+
 - `QuadraticModelCL` interpolates its fluxes from tables, which limits its double precision accuracy
   to about 0.5 ppm. Increase ``nk`` and ``nz`` for more.
 - The OpenCL log likelihood, `CLLogLikelihood`, supports only single precision models.

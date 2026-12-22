@@ -8,6 +8,10 @@
 - `precision` argument to `QuadraticModelCL`, `UniformModelCL`, and `QPower2ModelCL`, which selects between single
   (the default) and double precision as in `RoadRunnerModelCL`.
 
+### Changed
+
+- `QuadraticModelCL`, `UniformModelCL`, and `QPower2ModelCL` use the same MeepMeep orbit as the Numba models.
+
 ### Fixed
 
 - `GravityDarkenedModel` reading past the end of its flux table for surface temperatures at or above `tmax`.
@@ -19,8 +23,10 @@
   `RoadRunnerModelCL` returning NaN for radius ratios of about 1e-4 and below.
 - `RoadRunnerModel`, `OblatePlanetModel`, and `TSModel` raise a `ValueError` for orbital parameter arrays whose size
   does not match the number of parameter vectors, instead of reading past their ends.
-- `QPower2ModelCL` errors of up to hundreds of ppm, and `QuadraticModelCL` and `UniformModelCL` errors of tens of ppm,
-  for eccentric orbits.
+- `QuadraticModelCL`, `UniformModelCL`, and `QPower2ModelCL` errors of up to hundreds of ppm on wide or eccentric
+  orbits, returning fluxes for the old data after `set_data`, and reading out of bounds for NaN parameters.
+- `RoadRunnerModelCL` returning finite fluxes for a NaN `p` or `e`.
+- `QuadraticModelCL.evaluate_pv_ttv` failing with `tdv=True`, and using the coefficients of the first passband for all.
 - `QPower2ModelCL` giving wrong fluxes next to the last contact.
 - `UniformModelCL` errors of up to 500 ppm for radius ratios within 0.001 of 0.5.
 
