@@ -15,45 +15,56 @@
 #  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 
-import pyopencl as cl
-from numba import njit, float64
-from numpy import inf, sqrt, zeros, isfinite, where, atleast_2d, int32, uint32
+from numpy import atleast_2d, full, ndarray, sqrt, zeros
 
 from .loglikelihood.clloglikelihood import CLLogLikelihood
 from ..models.ma_quadratic_cl import QuadraticModelCL
 from ..orbits.orbits_py import as_from_rhop, i_from_ba
-from .lpf import BaseLPF
+from .lpf import BaseLPF, map_ldc
+
 
 class OCLBaseLPF(BaseLPF):
+    """`BaseLPF` with the transit model and the white noise log likelihood evaluated with OpenCL.
+
+    The device works in single precision, which cannot resolve a Julian date to better than hours. The times are
+    therefore given to the device relative to the reference times from `_reference_times`. This does not affect the
+    parameters: the zero epoch has the same time system as the data.
+    """
     def __init__(self, target: str, passbands: list, times: list = None, fluxes: list = None, errors: list = None,
-                 pbids: list = None, covariates: list = None, nsamples: tuple = None, exptimes: tuple = None,
+                 pbids: list = None, covariates: list = None, nsamples: tuple = 1, exptimes: tuple = 0.0,
                  wnids: list = None,
                  klims: tuple = (0.01, 0.75), nk: int = 512, nz: int = 512, cl_ctx=None, cl_queue=None, init_data=True,
                  cl_lnl_chunks: int = 1):
 
-        self.cl_ctx = cl_ctx or self.tm.ctx
-        self.cl_queue = cl_queue or self.tm.queue
+        tm = QuadraticModelCL(klims=klims, nk=nk, nz=nz, cl_ctx=cl_ctx, cl_queue=cl_queue)
+        self.cl_ctx = tm.ctx
+        self.cl_queue = tm.queue
         self.cl_lnl_chunks = cl_lnl_chunks
 
-        tm = QuadraticModelCL(klims=klims, nk=nk, nz=nz, cl_ctx=cl_ctx, cl_queue=cl_queue)
         super().__init__(target, passbands, times, fluxes, errors, pbids, covariates, wnids, tm, nsamples, exptimes,
                          init_data=init_data)
+
+    def _init_data(self, *args, **kwargs):
+        super()._init_data(*args, **kwargs)
+        self._time_refs = self._reference_times()
+        self.tm.set_data(self.timea - self._time_refs[self.lcids], self.lcids, self.pbids, self.nsamples, self.exptimes)
+
+    def _reference_times(self) -> ndarray:
+        """The time subtracted from the times of each light curve before they are given to the device."""
+        return full(self.nlc, self.timea.mean())
 
     def _init_lnlikelihood(self):
         self._add_lnlikelihood_model(CLLogLikelihood(self, cl_lnl_chunks=self.cl_lnl_chunks))
 
     def transit_model(self, pvp, copy=False):
         pvp = atleast_2d(pvp)
-        pvp_t = zeros([pvp.shape[0], 8], "f")
-        uv = zeros([pvp.shape[0], 2], "f")
-        pvp_t[:, 0:1] = sqrt(pvp[:, self._pid_k2])  # Radius ratio
-        pvp_t[:, 1:3] = pvp[:, 0:2]                 # Transit centre and orbital period
+        pvp_t = zeros([pvp.shape[0], 7])                     # k t0 p a i e w
+        pvp_t[:, 0] = sqrt(pvp[:, self._pid_k2[0]])          # Radius ratio
+        pvp_t[:, 1] = pvp[:, 0] - self._time_refs[0]         # Transit centre
+        pvp_t[:, 2] = pvp[:, 1]                              # Orbital period
         pvp_t[:, 3] = a = as_from_rhop(pvp[:, 2], pvp[:, 1])
         pvp_t[:, 4] = i_from_ba(pvp[:, 3], a)
-        a, b = sqrt(pvp[:, self._sl_ld][:, 0]), 2. * pvp[:, self._sl_ld][:, 1]
-        uv[:, 0] = a * b
-        uv[:, 1] = a * (1. - b)
-        flux = self.tm.evaluate_pv(pvp_t, uv, copy=copy)
+        flux = self.tm._evaluate_pv(pvp_t, map_ldc(pvp[:, self._sl_ld]), copy=copy)
         return flux if copy else None
 
     def flux_model(self, pvp):

@@ -17,23 +17,14 @@
 from pathlib import Path
 
 from astropy.table import Table
-from numba import njit, prange
-from numpy import atleast_2d, zeros, log, concatenate, pi, transpose, sum, compress, ones
+from numpy import zeros
 from uncertainties import UFloat, ufloat
 
+from .baselines.legendrebaseline import LegendreBaseline
+from .loglikelihood import WNLogLikelihood
+from .lpf import BaseLPF
 from .oclttvlpf import OCLTTVLPF
 from ..utils.keplerlc import KeplerLC
-from .baselines.legendrebaseline import  LegendreBaseline
-
-@njit(parallel=True, cache=False, fastmath=True)
-def lnlike_normal_v(o, m, e):
-    m = atleast_2d(m)
-    npv = m.shape[0]
-    npt = o.size
-    lnl = zeros(npv)
-    for i in prange(npv):
-        lnl[i] = -npt*log(e[i, 0]) - 0.5*log(2*pi) - 0.5*sum(((o-m[i, :])/e[i ,0])**2)
-    return lnl
 
 
 class TESSCLTTVLPF(LegendreBaseline, OCLTTVLPF):
@@ -57,17 +48,20 @@ class TESSCLTTVLPF(LegendreBaseline, OCLTTVLPF):
                          pbids=zeros(lc.nt, 'int'), nsamples=nsamples, exptimes=[0.00139],
                          cl_ctx=ctx, cl_queue=queue)
 
-        self.lnlikelihood = self.lnlikelihood_nb
+    def _init_data(self, *args, **kwargs):
+        super()._init_data(*args, **kwargs)
+        self._init_baseline_times()
+
+    def _init_lnlikelihood(self):
+        # The baseline is calculated on the host, so the likelihood needs to be as well.
+        self._add_lnlikelihood_model(WNLogLikelihood(self))
 
     def create_pv_population(self, npop=50):
         pvp = self.ps.sample_from_prior(npop)
         return pvp
 
     def flux_model(self, pvp):
-        tmodel = transpose(self.transit_model(pvp, copy=True)).copy()
-        return tmodel * self.baseline(pvp)
+        return self.transit_model(pvp, copy=True) * self.baseline(pvp)
 
-    def lnlikelihood_nb(self, pvp):
-        fmodel = self.flux_model(pvp).astype('d')
-        err = 10**atleast_2d(pvp)[:, self._sl_err]
-        return lnlike_normal_v(self.ofluxa, fmodel, err)
+    def lnlikelihood(self, pvp):
+        return BaseLPF.lnlikelihood(self, pvp)

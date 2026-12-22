@@ -16,7 +16,7 @@
 
 
 from matplotlib.pyplot import subplots, setp
-from numpy import sqrt, array, inf, s_, percentile, median, mean, round, zeros, atleast_2d, ceil, poly1d, polyfit
+from numpy import sqrt, array, inf, s_, percentile, median, mean, round, zeros, atleast_2d, ceil, poly1d, polyfit, ndarray
 from numpy.random.mtrand import permutation
 from uncertainties import ufloat, UFloat
 
@@ -29,6 +29,7 @@ except ImportError:
 from ..param.parameter import GParameter, LParameter
 from ..param.parameter import UniformPrior as UP, NormalPrior as NP
 from ..orbits.orbits_py import as_from_rhop, i_from_ba
+from .lpf import map_ldc
 from .ocllpf import OCLBaseLPF
 
 
@@ -41,7 +42,7 @@ def plot_estimates(x, p, ax, bwidth=0.8):
 class OCLTTVLPF(OCLBaseLPF):
     def __init__(self, target: str, zero_epoch: float, period: float, passbands: list,
                  times: list = None, fluxes: list = None, errors: list = None, pbids: list = None, wnids: list = None,
-                 nsamples: list = None, exptimes: list = None, cl_ctx=None, cl_queue=None):
+                 nsamples: list = 1, exptimes: list = 0.0, cl_ctx=None, cl_queue=None):
 
         self.zero_epoch = zero_epoch if isinstance(zero_epoch, UFloat) else ufloat(zero_epoch, 1e-5)
         self.period = period if isinstance(period, UFloat) else ufloat(period, 1e-7)
@@ -83,23 +84,22 @@ class OCLTTVLPF(OCLBaseLPF):
             mask = abs(self.times[i] - tc) < 0.5*window/24.
             times.append(self.times[i][mask])
             fluxes.append(self.fluxes[i][mask])
-        self._init_data(times, fluxes, self.pbids)
+        self._init_data(times, fluxes, self.pbids, nsamples=self.nsamples, exptimes=self.exptimes)
+
+    def _reference_times(self) -> ndarray:
+        return array([t.mean() for t in self.times])
 
     def transit_model(self, pvp, copy=False):
         pvp = atleast_2d(pvp)
-        pvp_cl = zeros([pvp.shape[0], 4 + self.nlc], "f")  # k [tc] p a i
-        uv = zeros([pvp.shape[0], 2], "f")
+        pvp_cl = zeros([pvp.shape[0], 4 + self.nlc])       # k [tc] p a i
         tc_end = 1 + self.nlc
-        pvp_cl[:, 0:1] = sqrt(pvp[:, self._pid_k2])  # Radius ratio
-        pvp_cl[:, 1:tc_end] = pvp[:, self._sl_tc]    # Transit centre and orbital period
+        pvp_cl[:, 0] = sqrt(pvp[:, self._pid_k2[0]])       # Radius ratio
+        pvp_cl[:, 1:tc_end] = pvp[:, self._sl_tc] - self._time_refs  # Transit centres
         pvp_cl[:, tc_end + 0] = self.period.n
         pvp_cl[:, tc_end + 1] = a = as_from_rhop(pvp[:, 0], self.period.n)
         pvp_cl[:, tc_end + 2] = i_from_ba(pvp[:, 1], a)
-        a, b = sqrt(pvp[:, self._sl_ld][:, 0]), 2. * pvp[:, self._sl_ld][:, 1]
-        uv[:, 0] = a * b
-        uv[:, 1] = a * (1. - b)
-        flux = self.tm.evaluate_pv_ttv(pvp_cl, uv, copy=copy)
-        return flux.T if copy else None
+        flux = self.tm._evaluate_pv_ttv(pvp_cl, map_ldc(pvp[:, self._sl_ld]), copy=copy)
+        return flux if copy else None
 
     def posterior_period(self, burn: int = 0, thin: int = 1) -> float:
         df = self.posterior_samples(burn, thin, False)

@@ -29,12 +29,13 @@ def lbaseline(ltimes, lcids, pv, deg, cstart):
         ilc = lcids[ipt]
         npl = deg[ilc] + 1
         leg = ones(npl)
-        leg[1] = ltimes[ipt]
+        if npl > 1:
+            leg[1] = ltimes[ipt]
         for iln in range(npl):
             icoef = cstart[ilc] + iln
             for ipv in range(npv):
                 bl[ipv, ipt] += pv[ipv, icoef] * leg[iln]
-            if iln > 0 and npl > 1:
+            if 0 < iln < npl - 1:
                 leg[iln+1] = ((2*iln + 1)*ltimes[ipt]*leg[iln] - iln*leg[iln-1] ) / (iln+1)
     return bl
 
@@ -48,12 +49,16 @@ class LegendreBaseline:
         self.nlc = 0
         self.ps = None
 
+    def _init_baseline_times(self):
+        """Scale the times for the polynomials. Needs to be called when the data change."""
+        self._baseline_times = [(t - t.mean()) / ptp(t) for t in self.times]
+        self._baseline_timea = concatenate(self._baseline_times)
+
     def _init_p_baseline(self):
         """Baseline parameter initialisation.
         """
 
-        self._baseline_times = [(t - t.mean()) / ptp(t) for t in self.times]
-        self._baseline_timea = concatenate(self._baseline_times)
+        self._init_baseline_times()
 
         if isinstance(self.nlegendre, int):
             self.nlegendre = full(self.nlc, self.nlegendre)

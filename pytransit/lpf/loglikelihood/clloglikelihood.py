@@ -75,17 +75,6 @@ class CLLogLikelihood:
         self.global_noise_ids = noise_ids if noise_ids is not None else unique(lpf.noise_ids)
         self.mapping = {g:l for g,l in zip(self.global_noise_ids, arange(self.global_noise_ids.size))}
 
-        slices, lnids = [], []
-        for nid, sl in zip(lpf.noise_ids, lpf.lcslices):
-            if nid in self.global_noise_ids:
-                slices.append([sl.start, sl.stop])
-                lnids.append(self.mapping[nid])
-        self.lcslices = array(slices)
-        self.local_pv_noise_ids = array(lnids, int32)
-
-        self.times = lpf.timea
-        self.fluxes = lpf.ofluxa
-
         if self.free:
             self.init_parameters()
 
@@ -155,6 +144,8 @@ class CLLogLikelihood:
                     }
                 """
         self.prg_lnl = cl.Program(self.cl_ctx, src).build()
+        self._k_lnl2d = cl.Kernel(self.prg_lnl, 'lnl2d')
+        self._k_lnl1d = cl.Kernel(self.prg_lnl, 'lnl1d_chunked')
         self._init_data()
 
     def init_parameters(self):
@@ -169,7 +160,12 @@ class CLLogLikelihood:
         setattr(self.lpf, f"_start_{name}", self.pv_start)
 
     def _init_data(self):
+        """Copy the data from the LPF to the device. Needs to be called when the data of the LPF change."""
         lpf = self.lpf
+        self.times = lpf.timea
+        self.fluxes = lpf.ofluxa
+        self.lcslices = array([[sl.start, sl.stop] for sl in lpf.lcslices])
+        self.local_pv_noise_ids = array([self.mapping[nid] for nid in lpf.noise_ids], int32)
         self.nlc = int32(lpf.nlc)
         self.n_noise_blocks = int32(lpf.n_noise_blocks)
 
@@ -200,19 +196,19 @@ class CLLogLikelihood:
         mf = cl.mem_flags
         self._b_flux = cl.Buffer(self.cl_ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=self.ofluxa)
         self._b_err = cl.Buffer(self.cl_ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=self.ferr)
-        self._b_lnl2d = cl.Buffer(self.cl_ctx, mf.WRITE_ONLY, self.lnl2d.nbytes)
+        self._b_lnl2d = cl.Buffer(self.cl_ctx, mf.READ_WRITE, self.lnl2d.nbytes)
         self._b_lnl1d = cl.Buffer(self.cl_ctx, mf.WRITE_ONLY, self.lnl1d.nbytes)
         self._b_lcids = cl.Buffer(self.cl_ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=self.lcids)
         self._b_errids = cl.Buffer(self.cl_ctx, mf.READ_ONLY | mf.COPY_HOST_PTR, hostbuf=self.local_pv_noise_ids)
 
     def _lnl2d(self, pv):
-        if self.lnl2d.shape[0] != pv.shape[0] or self.lnl1d.size != pv.shape[0]:
+        if self.lnl2d.shape[0] != pv.shape[0]:
             self.err = zeros([pv.shape[0], self.n_noise_blocks], 'f')
             self._b_err.release()
-            self._b_err = cl.Buffer(self.cl_ctx, cl.mem_flags.WRITE_ONLY, self.err.nbytes)
+            self._b_err = cl.Buffer(self.cl_ctx, cl.mem_flags.READ_ONLY, self.err.nbytes)
             self.lnl2d = zeros([pv.shape[0], self.ofluxa.size], 'f')
             self._b_lnl2d.release()
-            self._b_lnl2d = cl.Buffer(self.cl_ctx, cl.mem_flags.WRITE_ONLY, self.lnl2d.nbytes)
+            self._b_lnl2d = cl.Buffer(self.cl_ctx, cl.mem_flags.READ_WRITE, self.lnl2d.nbytes)
             self.lnl1d = zeros([pv.shape[0], self.cl_lnl_chunks], 'f')
             if self._b_lnl1d:
                 self._b_lnl1d.release()
@@ -220,8 +216,8 @@ class CLLogLikelihood:
 
         err = (10 ** pv[:, self.pv_slice]).astype('f')
         cl.enqueue_copy(self.cl_queue, self._b_err, err)
-        self.prg_lnl.lnl2d(self.cl_queue, self.lpf.tm.f.shape, None, self.nlc, self._b_flux, self.lpf.tm._b_f,
-                           self._b_lcids, self._b_err, self.n_noise_blocks, self._b_errids, self._b_lnl2d)
+        self._k_lnl2d(self.cl_queue, self.lpf.tm.f.shape, None, self.nlc, self._b_flux, self.lpf.tm._b_f,
+                      self._b_lcids, self._b_err, self.n_noise_blocks, self._b_errids, self._b_lnl2d)
 
     def lnlikelihood_numba(self, pv):
         self._lnl2d(pv)
@@ -231,8 +227,8 @@ class CLLogLikelihood:
 
     def lnlikelihood_ocl(self, pv):
         self._lnl2d(pv)
-        self.prg_lnl.lnl1d_chunked(self.cl_queue, [self.lnl2d.shape[0], self.cl_lnl_chunks], None,
-                                   uint32(self.lnl2d.shape[1]), self._b_lnl2d, self._b_lnl1d)
+        self._k_lnl1d(self.cl_queue, [self.lnl2d.shape[0], self.cl_lnl_chunks], None,
+                      uint32(self.lnl2d.shape[1]), self._b_lnl2d, self._b_lnl1d)
         cl.enqueue_copy(self.cl_queue, self.lnl1d, self._b_lnl1d)
         lnl = self.lnl1d.astype('d').sum(1)
         return lnl
@@ -243,5 +239,6 @@ class CLLogLikelihood:
         lnl = self.lnl2d.astype('d').sum(1)
         return where(isfinite(lnl), lnl, -inf)
 
-    def __call__(self, pvp, model):
+    def __call__(self, pvp, model=None):
+        # The kernels read the model from the device, so the `model` the other likelihoods need is not used.
         return self.lnlikelihood_ocl(pvp)

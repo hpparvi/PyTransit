@@ -40,6 +40,9 @@
 - `QuadraticModelCL.evaluate_pv_ttv` failing with `tdv=True`, and using the coefficients of the first passband for all.
 - `QPower2ModelCL` giving wrong fluxes next to the last contact.
 - `BaseLPF.remove_outliers` leaving the white noise likelihood with the old data, which gave invalid likelihoods.
+- `OCLBaseLPF`, `OCLTTVLPF`, and `TESSCLTTVLPF`, which could not be evaluated. `OCLTTVLPF.transit_model` now returns the
+  fluxes with a shape `(npv, npt)`, as the other LPFs do.
+- `LegendreBaseline` writing past the end of its work array.
 - `UniformModelCL` errors of up to 500 ppm for radius ratios within 0.001 of 0.5.
 
 ## [2.14.0] - 2026-12-21

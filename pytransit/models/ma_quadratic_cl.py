@@ -294,6 +294,11 @@ class QuadraticModelCL(OpenCLTransitModel):
         ndarray
             Modelled flux with a shape ``(npv, npt)``.
         """
+        return self._evaluate_pv_ttv(pvp, ldc, copy, tdv)
+
+    def _evaluate_pv_ttv(self, pvp: ndarray, ldc: ndarray, copy: bool = True, tdv: bool = False) -> ndarray:
+        # The implementation of `evaluate_pv_ttv`, which the log posterior functions call directly to avoid the
+        # deprecation warning.
         pvp = atleast_2d(asarray(pvp, dtype=float64))
         npv, nlc = pvp.shape[0], int(self.nlc)
         npar = 2 * nlc + 3 if tdv else nlc + 4

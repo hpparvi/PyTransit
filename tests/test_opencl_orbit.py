@@ -200,7 +200,7 @@ def test_ttv_lpf_parameter_layout(clenv):
     q1, q2 = pv[0, lpf._sl_ld]
     ldc = [2.0 * sqrt(q1) * q2, sqrt(q1) * (1.0 - 2.0 * q2)]
     a = as_from_rhop(1.4, 3.0)
-    flux = lpf.transit_model(pv, copy=True).T.reshape((3, -1))
+    flux = lpf.transit_model(pv, copy=True).reshape((3, -1))
     for ilc, (time, tc) in enumerate(zip(times, (0.0, 3.01, 5.99))):
         qm.set_data(time)
         assert npabs(flux[ilc] - qm.evaluate(0.1, ldc, tc, 3.0, a, i_from_ba(0.3, a))).max() < 2e-5
