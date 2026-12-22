@@ -87,7 +87,7 @@ class OCLTTVLPF(OCLBaseLPF):
 
     def transit_model(self, pvp, copy=False):
         pvp = atleast_2d(pvp)
-        pvp_cl = zeros([pvp.shape[0], 6 + self.nlc], "f")  # k tc p a i e w
+        pvp_cl = zeros([pvp.shape[0], 4 + self.nlc], "f")  # k [tc] p a i
         uv = zeros([pvp.shape[0], 2], "f")
         tc_end = 1 + self.nlc
         pvp_cl[:, 0:1] = sqrt(pvp[:, self._pid_k2])  # Radius ratio

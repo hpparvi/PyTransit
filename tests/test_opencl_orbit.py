@@ -177,3 +177,30 @@ class TestTransitTimingVariations:
             pb = [0, 1, 0][ilc]
             reference = single.evaluate(0.1, ldc[2 * pb:2 * pb + 2], 0.0, periods[min(ilc, len(periods) - 1)], 8.0, 1.53)
             assert npabs(flux[:, ilc * times.size:(ilc + 1) * times.size] - reference).max() < 2e-5
+
+
+def test_ttv_lpf_parameter_layout(clenv):
+    """`OCLTTVLPF` must pack the parameters as `QuadraticModelCL.evaluate_pv_ttv` expects them."""
+    from pytransit import QuadraticModel
+    from pytransit.lpf.oclttvlpf import OCLTTVLPF
+    from pytransit.orbits.orbits_py import as_from_rhop, i_from_ba
+
+    times = [linspace(-0.1, 0.1, 100) + 3.0 * i for i in range(3)]
+    qm = QuadraticModel(interpolate=False)
+    fluxes = []
+    for time in times:
+        qm.set_data(time)
+        fluxes.append(qm.evaluate(0.1, [0.3, 0.2], 0.0, 3.0, 8.0, 1.55))
+    lpf = OCLTTVLPF('test', 0.0, 3.0, ['a'], times=times, fluxes=fluxes, pbids=[0] * 3, wnids=[0, 1, 2],
+                    nsamples=[1] * 3, exptimes=[0.0] * 3, **clenv)
+    pv = lpf.ps.sample_from_prior(1)
+    pv[0, :2] = 1.4, 0.3
+    pv[0, lpf._sl_tc] = array([0.0, 3.01, 5.99])
+    pv[0, lpf._pid_k2] = 0.01
+    q1, q2 = pv[0, lpf._sl_ld]
+    ldc = [2.0 * sqrt(q1) * q2, sqrt(q1) * (1.0 - 2.0 * q2)]
+    a = as_from_rhop(1.4, 3.0)
+    flux = lpf.transit_model(pv, copy=True).T.reshape((3, -1))
+    for ilc, (time, tc) in enumerate(zip(times, (0.0, 3.01, 5.99))):
+        qm.set_data(time)
+        assert npabs(flux[ilc] - qm.evaluate(0.1, ldc, tc, 3.0, a, i_from_ba(0.3, a))).max() < 2e-5
