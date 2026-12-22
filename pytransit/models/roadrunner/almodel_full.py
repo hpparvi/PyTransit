@@ -41,8 +41,7 @@ from .common import circle_circle_intersection_area_kite as ccia
 # - Ring crossing the limb. The integral is evaluated by Gauss-Legendre quadrature in variables that
 #   make the square roots at the limb regular.
 
-NHARM = 4     # Number of odd harmonics in the on-disk table
-KMIN = 1e-5   # Smallest radius ratio the mean intensity table is built for
+NHARM = 4  # Number of odd harmonics in the on-disk table
 
 # Polynomial in v = u**2 for (1 - cos(u)) / v over [0, pi], accurate to 1e-10. The quadrature evaluates
 # the cosine for every node, and the polynomial is several times faster than the library function.
@@ -336,13 +335,9 @@ def al_precompute_pv(k1: ndarray, k2: ndarray, phi: float, p: float, a: float, i
         dirs[ipb, 0] = side * cos(phi)
         dirs[ipb, 1] = side * sin(phi)
 
-        # The planet's angular extent is lost to rounding for radius ratios below about 1e-6, which would
-        # leave the mean intensity undefined. The table of a slightly larger circle serves as well there,
-        # since the circle blocks a negligible flux.
         if ipb == 0 or kas[ipb] != kas[ipb - 1]:
-            kt = max(kas[ipb], KMIN)
-            gs, n1 = g_nodes(kt, ng)
-            ldm_nodes(kt, gs, rules, mu, wf)
+            gs, n1 = g_nodes(kas[ipb], ng)
+            ldm_nodes(kas[ipb], gs, rules, mu, wf)
         ldm_table(mu, wf, pt0, pdt, ldp[ipb], ldm)
         split_cubic_coefficients(ldm, n1, ccoef[ipb])
         if kas[ipb] < kbs[ipb]:

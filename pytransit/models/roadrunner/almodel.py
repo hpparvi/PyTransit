@@ -146,10 +146,10 @@ class AsymmetricLimbModel(RoadRunnerModel):
             phi = full(npv, phi[0])
         if all(isscalar(x) for x in (t0, p, a, i, e, w)):
             # The most common case, for which the general argument normalisation is relatively slow.
-            t0 = array([[t0]], dtype=float64)
+            t0 = full((npv, self.nep), t0, dtype=float64)
             p, a, i, e, w = (array([x], dtype=float64) for x in (p, a, i, e, w))
         else:
-            t0, p, a, i, e, w = population_arrays(t0, p, a, i, e, w)
+            t0, p, a, i, e, w = population_arrays(t0, p, a, i, e, w, nep=self.nep)
         ldp, istar = self._intensity_profiles(ldc, npv)
         flux = al_full(self.time, k1, k2, phi, t0, p, a, i, e, w, self.parallel,
                        self.lcids, self.pbids, self.epids, self.nsamples, self.exptimes,

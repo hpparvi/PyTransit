@@ -58,7 +58,7 @@ def opmodel(times, k, f, alpha, t0, p, a, i, e, w,
             exact_areas=False, exact_ld=False, nannuli=20):
 
     k = atleast_2d(k)
-    t0, p, a, i, e, w = population_arrays(t0, p, a, i, e, w, npv=k.shape[0])
+    t0, p, a, i, e, w = population_arrays(t0, p, a, i, e, w, npv=k.shape[0], nep=nep)
     f, alpha = (full(k.shape[0], atleast_1d(x)[0]) if atleast_1d(x).size == 1 else atleast_1d(x) for x in (f, alpha))
 
     return squeeze(op_full(times, k, f, alpha, t0, p, a, i, e, w, parallelize, nlc, npb, nep, npl,

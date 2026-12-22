@@ -243,6 +243,20 @@ class TestFlux:
         assert isnan(f[1]).all()
         assert isfinite(f[[0, 2]]).all()
 
+    @pytest.mark.parametrize('precision', ['single', 'double'])
+    @pytest.mark.parametrize('k', [1e-3, 1e-4, 1e-6, 1e-9])
+    def test_very_small_radius_ratio(self, request, clenv, time, k, precision):
+        """A radius ratio close to zero is valid, but its geometry is lost to rounding."""
+        if precision == 'double':
+            request.getfixturevalue('fp64')
+        ctx, queue = clenv
+        tm = RoadRunnerModelCL('quadratic', cl_ctx=ctx, cl_queue=queue, precision=precision)
+        tm.set_data(time)
+        flux = tm.evaluate(k, [0.4, 0.3], 0.0, 3.0, 8.0, 0.49 * pi)
+        rr = RoadRunnerModel('quadratic', small_planet_limit=None)
+        rr.set_data(time)
+        assert npabs(flux - rr.evaluate(k, [0.4, 0.3], 0.0, 3.0, 8.0, 0.49 * pi)).max() < 3e-7
+
     def test_copy_false_returns_none(self, clenv, time):
         tm, tc = models(clenv, time)
         assert tc.evaluate(0.1, [0.6, 0.5], 0.0, 2.0, 4.0, 0.5 * pi, copy=False) is None

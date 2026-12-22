@@ -30,7 +30,7 @@ from typing import Tuple, Callable, Union, List, Optional
 from warnings import warn
 
 from numba import config as numba_config, get_num_threads, njit, set_num_threads
-from numpy import (ndarray, linspace, isscalar, unique, atleast_1d, squeeze, atleast_2d, sqrt, zeros, pi, asarray,
+from numpy import (ndarray, linspace, isscalar, atleast_1d, squeeze, atleast_2d, sqrt, zeros, pi, asarray,
                    float64)
 from scipy.integrate import trapezoid
 
@@ -235,7 +235,7 @@ class RoadRunnerModel(TransitModel):
                  exptimes: Optional[Union[ndarray, List]] = None,
                  epids: Optional[Union[ndarray, List]] = None) -> None:
         super().set_data(time, lcids, pbids, nsamples, exptimes, epids)
-        self.nep = unique(self.epids).size
+        self.nep = int(max(self.epids)) + 1
 
     def init_integration(self, nq: int, ng: int) -> None:
         """Set the quadrature resolution and the mean intensity table size.
@@ -273,7 +273,9 @@ class RoadRunnerModel(TransitModel):
         ldc
             Limb darkening coefficients as a 1D or 2D array.
         t0
-            Transit center(s) as a float or a 1D vector.
+            Transit center(s) as a float, a 1D vector, or a 2D ``(npv, nep)`` array with one column per
+            epoch index given in `set_data`. A float is shared by all the epochs, as is a 1D vector with
+            one value per parameter vector.
         p
             Orbital period(s) as a float or a 1D vector.
         a
@@ -332,7 +334,7 @@ class RoadRunnerModel(TransitModel):
                         istar[ipv, ipb] = 2 * pi * trapezoid(self._ldz * ldpi[ipv, ipb], self._ldz)
 
         k = radius_ratio_array(k, npv)
-        t0, p, a, i, e, w = population_arrays(t0, p, a, i, e, w)
+        t0, p, a, i, e, w = population_arrays(t0, p, a, i, e, w, nep=self.nep)
 
         if self.nlc > 1 or k.shape[0] > 1:
             return squeeze(rr_full(self.time, k, t0, p, a, i, e, w, self.parallel, self.nlc, self.npb, self.nep,

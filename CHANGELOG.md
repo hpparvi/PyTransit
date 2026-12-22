@@ -11,6 +11,12 @@
 - `GravityDarkenedModel` reading past the end of its flux table for surface temperatures at or above `tmax`.
 - `RoadRunnerModel`, `RoadRunnerModelCL`, `OblatePlanetModel`, and `GravityDarkenedModel` transits clipped for a
   passband with a larger radius ratio than the first one.
+- `RoadRunnerModel` and `OblatePlanetModel` reading invalid zero epochs for a `t0` shared by several epochs, and
+  `TSModel` for a scalar `t0` shared by several parameter vectors.
+- `RoadRunnerModel` and `OblatePlanetModel` raising a `ZeroDivisionError` for radius ratios below 1e-6, and
+  `RoadRunnerModelCL` returning NaN for radius ratios of about 1e-4 and below.
+- `RoadRunnerModel`, `OblatePlanetModel`, and `TSModel` raise a `ValueError` for orbital parameter arrays whose size
+  does not match the number of parameter vectors, instead of reading past their ends.
 
 ## [2.14.0] - 2026-12-21
 

@@ -27,6 +27,13 @@
  *  device supports it and fail to compile where it does not.
  */
 
+/* The smallest radius ratio the mean intensity table is built for. */
+#ifdef USE_FP64
+#define KMIN_R ((REAL)1e-5)
+#else
+#define KMIN_R ((REAL)1e-3)
+#endif
+
 
 REAL circle_circle_intersection_area(REAL r1, REAL r2, REAL b){
     if (r1 < b - r2){
@@ -180,10 +187,7 @@ __kernel void calculate_ldm(__global const REAL *ks,    /* (npv, npb)      */
     const int ng  = get_global_size(2);
     const int ipp = ipv * npb + ipb;
 
-    const REAL k  = ks[ipp];
-    const REAL gc = split_point(k);
-
-    if (isnan(k)){
+    if (isnan(ks[ipp])){
         if (ig == 0){
             gcs[ipp] = NAN;
             n1s[ipp] = 4;
@@ -194,9 +198,14 @@ __kernel void calculate_ldm(__global const REAL *ks,    /* (npv, npb)      */
 
     const int n1 = first_segment_size(ng);
     if (ig == 0){
-        gcs[ipp] = gc;
+        gcs[ipp] = split_point(ks[ipp]);
         n1s[ipp] = n1;
     }
+
+    /* The planet's angular extent is lost to rounding for the smallest radius ratios, which would
+       leave the mean 0/0. As in `common.ldm_nodes`, they use the table of a slightly larger planet. */
+    const REAL k  = fmax(ks[ipp], KMIN_R);
+    const REAL gc = split_point(k);
 
     __global const REAL *prof = ldp + ipp * nmu;
     __global const REAL *t_gl = rules;

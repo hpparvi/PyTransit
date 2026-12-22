@@ -234,3 +234,95 @@ class TestEvaluationPaths:
     def test_small_table_is_rejected(self):
         with pytest.raises(ValueError, match='at least 12 nodes'):
             RoadRunnerModel(ng=11)
+
+
+class TestVerySmallRadiusRatios:
+    """A radius ratio close to zero is valid, and must not stop the evaluation of the other parameter vectors."""
+
+    @pytest.mark.parametrize('k', [1e-5, 1e-6, 1e-7, 1e-9, 1e-14])
+    @pytest.mark.parametrize('model', ['RoadRunnerModel', 'OblatePlanetModel', 'TSModel'])
+    def test_flux_is_finite(self, model, k):
+        import pytransit
+        tm = getattr(pytransit, model)('quadratic', small_planet_limit=None)
+        tm.set_data(TIMES)
+        shape = (0.1, 0.3) if model == 'OblatePlanetModel' else ()
+        single = tm.evaluate(k, *shape, [LDC], 0.0, 4.0, 13.0, 0.49 * pi)
+        assert abs(single - 1.0).max() < 2.0 * k ** 2 + 1e-15
+
+        ks = array([[0.1], [k], [0.1]])
+        flux = tm.evaluate(ks, *shape, tile(LDC, (3, 1, 1)), zeros(3), full(3, 4.0), 13.0, 0.49 * pi)
+        assert isfinite(flux).all()
+        assert abs(flux[0] - tm.evaluate(0.1, *shape, [LDC], 0.0, 4.0, 13.0, 0.49 * pi)).max() < 1e-12
+
+
+class TestZeroEpochShapes:
+    """The zero epoch can be shared by the epochs and the parameter vectors, or given for each of them."""
+    args = 4.0, 13.0, 0.49 * pi
+
+    @staticmethod
+    def _model(name, epids=(0, 1)):
+        """A model with one light curve per epoch index."""
+        import pytransit
+        n = len(epids)
+        tm = getattr(pytransit, name)('quadratic')
+        tm.set_data(tile(TIMES, n), lcids=array(range(n)).repeat(TIMES.size), pbids=[0] * n, epids=list(epids))
+        return tm
+
+    @pytest.fixture(params=['RoadRunnerModel', 'OblatePlanetModel', 'AsymmetricLimbModel'])
+    def name(self, request):
+        return request.param
+
+    @staticmethod
+    def _shape(name):
+        return {'RoadRunnerModel': (0.1,), 'OblatePlanetModel': (0.1, 0.1, 0.3), 'AsymmetricLimbModel': (0.1, 0.09, 0.3)}[name]
+
+    def test_scalar_t0_is_shared_by_the_epochs(self, name):
+        tm, shape = self._model(name, (0, 1, 2)), self._shape(name)
+        expected = tm.evaluate(*shape, LDC, array([[0.01, 0.01, 0.01]]), *self.args)
+        for _ in range(20):                      # An out-of-bounds read gives the right answer by chance
+            assert abs(tm.evaluate(*shape, LDC, 0.01, *self.args) - expected).max() == 0.0
+            assert abs(tm.evaluate(*shape, LDC, array([0.01]), *self.args) - expected).max() == 0.0
+
+    def test_t0_per_parameter_vector_is_shared_by_the_epochs(self, name):
+        tm, shape = self._model(name), self._shape(name)
+        t0, p = array([0.0, 0.01, 0.02]), full(3, 4.0)
+        ldc = tile(LDC, (3, 1, 1))
+        expected = tm.evaluate(*shape, ldc, tile(t0.reshape((3, 1)), (1, 2)), p, *self.args[1:]) \
+            if name != 'OblatePlanetModel' else \
+            tm.evaluate(full((3, 1), 0.1), *shape[1:], ldc, tile(t0.reshape((3, 1)), (1, 2)), p, *self.args[1:])
+        if name == 'OblatePlanetModel':
+            shape = (full((3, 1), 0.1), *shape[1:])
+        assert abs(tm.evaluate(*shape, ldc, t0, p, *self.args[1:]) - expected).max() == 0.0
+
+    def test_scalar_t0_for_a_population(self, name):
+        tm, shape = self._model(name), self._shape(name)
+        if name == 'OblatePlanetModel':
+            shape = (full((3, 1), 0.1), *shape[1:])
+        flux = tm.evaluate(*shape, tile(LDC, (3, 1, 1)), 0.01, full(3, 4.0), *self.args[1:])
+        single = tm.evaluate(*self._shape(name), LDC, 0.01, *self.args)
+        assert abs(flux - single).max() < 1e-12
+
+    def test_too_few_epochs(self, name):
+        with pytest.raises(ValueError, match='epoch'):
+            self._model(name, (0, 1, 2)).evaluate(*self._shape(name), LDC, array([[0.0, 0.01]]), *self.args)
+
+    def test_unused_epoch_indices(self, name):
+        """The epoch indices set the column of t0, also when some of them are not used."""
+        flux = self._model(name, (0, 2)).evaluate(*self._shape(name), LDC, array([[0.0, 9.0, 0.01]]), *self.args)
+        expected = self._model(name, (0, 1)).evaluate(*self._shape(name), LDC, array([[0.0, 0.01]]), *self.args)
+        assert abs(flux - expected).max() == 0.0
+
+    def test_wrong_number_of_orbital_parameters(self, name):
+        shape = (full((3, 1), 0.1), *self._shape(name)[1:]) if name == 'OblatePlanetModel' else self._shape(name)
+        with pytest.raises(ValueError, match='a '):
+            self._model(name).evaluate(*shape, tile(LDC, (3, 1, 1)), zeros(3), full(3, 4.0), array([13.0, 13.0]),
+                                       0.49 * pi)
+
+    def test_scalar_t0_in_the_transmission_spectroscopy_model(self):
+        from pytransit import TSModel
+        tm = TSModel('quadratic')
+        tm.set_data(TIMES)
+        ks, ldc = full((3, 2), 0.1), tile(LDC, (3, 2, 1))
+        expected = tm.evaluate(ks, ldc, full(3, 0.01), *self.args)
+        for _ in range(20):
+            assert abs(tm.evaluate(ks, ldc, 0.01, *self.args) - expected).max() == 0.0

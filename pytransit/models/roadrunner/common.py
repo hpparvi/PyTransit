@@ -298,12 +298,13 @@ def interpolate_limb_darkening_s(z, zm, ldp):
     return (1.0 - a) * ldp[i] + a * ldp[i + 1]
 
 
-def population_arrays(t0, p, a, i, e, w, epochs: bool = True, npv: Optional[int] = None):
+def population_arrays(t0, p, a, i, e, w, epochs: bool = True, npv: Optional[int] = None, nep: int = 1):
     """Broadcast the orbital parameters of a population to the shapes the kernels index.
 
     The kernels index the orbital parameters per parameter vector, and the zero epoch per
     parameter vector and epoch, so scalars and one-dimensional zero epochs are expanded here
-    instead of being read past their ends in compiled code.
+    instead of being read past their ends in compiled code. A zero epoch given without the epoch
+    dimension is shared by all the epochs.
 
     Parameters
     ----------
@@ -314,20 +315,41 @@ def population_arrays(t0, p, a, i, e, w, epochs: bool = True, npv: Optional[int]
     npv : int, optional
         Number of parameter vectors. Defaults to the size of `p`; the transmission spectroscopy
         model sets it from the radius ratio array instead.
+    nep : int, optional
+        Number of epochs the light curves refer to: the largest epoch index plus one.
 
     Returns
     -------
     tuple of ndarray
         ``(t0, p, a, i, e, w)`` with `p`, `a`, `i`, `e` and `w` as ``(npv,)`` arrays.
+
+    Raises
+    ------
+    ValueError
+        If the size of a parameter matches neither one nor the number of parameter vectors, or if
+        there are fewer zero epochs than epochs.
     """
     p, a, i, e, w = (atleast_1d(x).astype(float) for x in (p, a, i, e, w))
     npv = p.size if npv is None else npv
+    for name, x in zip(('p', 'a', 'i', 'e', 'w'), (p, a, i, e, w)):
+        if x.shape not in ((1,), (npv,)):
+            raise ValueError(f"The orbital parameter {name} should be a scalar or have a shape ({npv},), got {x.shape}.")
     p, a, i, e, w = (full(npv, x[0]) if (x.size == 1 and npv > 1) else x for x in (p, a, i, e, w))
+
     t0 = asarray(t0, dtype=float)
-    if epochs:
-        t0 = t0.reshape((npv, -1)) if npv > 1 else atleast_2d(t0)
+    if t0.size == 1:
+        t0 = full((npv, 1), t0.item())
+    elif t0.size % npv != 0:
+        raise ValueError(f"The number of zero epochs t0 should be a multiple of the number of parameter vectors, "
+                         f"got {t0.size} for {npv} parameter vectors.")
     else:
-        t0 = atleast_1d(t0)
+        t0 = t0.reshape((npv, -1))
+    if not epochs:
+        return t0[:, 0].copy(), p, a, i, e, w
+    if t0.shape[1] == 1 and nep > 1:
+        t0 = broadcast_to(t0, (npv, nep)).copy()
+    elif t0.shape[1] < nep:
+        raise ValueError(f"The light curves refer to {nep} epochs, but t0 has only {t0.shape[1]} per parameter vector.")
     return t0, p, a, i, e, w
 
 
@@ -440,6 +462,11 @@ def planet_angular_extent(z: float, b: float, k: float) -> float:
     return 2.0 * arccos(c)
 
 
+# The smallest radius ratio `ldm_nodes` builds the quadrature for. The planet's angular extent is lost
+# to rounding for radius ratios below about 1e-6, which would leave the mean intensity undefined.
+KMIN = 1e-5
+
+
 @njit(fastmath=True)
 def ldm_nodes(k: float, gs: ndarray, rules: ndarray, mu: ndarray, wf: ndarray) -> None:
     """Quadrature nodes (as mu) and geometric factors for the mean intensity under the planet.
@@ -448,8 +475,12 @@ def ldm_nodes(k: float, gs: ndarray, rules: ndarray, mu: ndarray, wf: ndarray) -
     intensity is ``sum(wf * I(mu)) / sum(wf)``. The factors include the quadrature weight,
     the planet's angular extent and the Jacobian of the integration variable, and they sum to
     the planet-star overlap area. Unused columns are zero-weighted.
+
+    Radius ratios below `KMIN` use the nodes of a planet with a radius ratio of `KMIN`. The mean
+    intensity is practically the same, and the flux behind the planet is negligible.
     """
     nq = rules.shape[2]
+    k = max(k, KMIN)
     for ig in range(gs.size):
         # At g = 1 the overlap vanishes; evaluate the geometry just inside so the mean is defined.
         b = min(gs[ig], 1.0 - 1e-9) * (1.0 + k)
