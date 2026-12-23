@@ -142,10 +142,11 @@ class RoadRunnerModel(TransitModel):
             The radius ratio limit at and below which the single-light-curve model uses a small
             planet approximation: the mean stellar intensity blocked by the planet is
             approximated by the intensity at the planet's center, and the limb darkening
-            weighting is skipped. The approximation error grows roughly quadratically with the
-            radius ratio (below 1 ppm at the default limit of 0.01, but ~100 ppm at k = 0.05),
-            so raise the limit only if speed matters more than ppm-level accuracy. Set to None
-            or 0.0 to disable.
+            weighting is skipped. The error is largest when the planet crosses the stellar limb:
+            5 to 10 ppm at the default limit of 0.01, where the transit depth is about 100 ppm,
+            and up to 350 ppm at k = 0.05. With the whole planet in front of the star, it is
+            about 0.1 ppm at 0.01 and 20 ppm at 0.05. Raise the limit only if speed matters more
+            than accuracy. Set to None or 0.0 to disable.
 
         Notes
         -----
@@ -228,14 +229,10 @@ class RoadRunnerModel(TransitModel):
         # bound into it, when both are Numba-compiled; None otherwise.
         self._ld_evaluator = None if self.ldmmean is None else ld_evaluator(self.ldmodel, self.ldmmean)
 
-    def set_data(self, time: Union[ndarray, List],
-                 lcids: Optional[Union[ndarray, List]] = None,
-                 pbids: Optional[Union[ndarray, List]] = None,
-                 nsamples: Optional[Union[ndarray, List]] = None,
-                 exptimes: Optional[Union[ndarray, List]] = None,
-                 epids: Optional[Union[ndarray, List]] = None) -> None:
-        super().set_data(time, lcids, pbids, nsamples, exptimes, epids)
-        self.nep = int(max(self.epids)) + 1
+    @property
+    def nep(self) -> int:
+        """Number of epochs the light curves refer to: the largest epoch index plus one."""
+        return int(self.epids.max()) + 1
 
     def init_integration(self, nq: int, ng: int) -> None:
         """Set the quadrature resolution and the mean intensity table size.
@@ -275,7 +272,8 @@ class RoadRunnerModel(TransitModel):
         t0
             Transit center(s) as a float, a 1D vector, or a 2D ``(npv, nep)`` array with one column per
             epoch index given in `set_data`. A float is shared by all the epochs, as is a 1D vector with
-            one value per parameter vector.
+            one value per parameter vector. For a single parameter vector, a 1D vector gives the transit
+            center for each epoch.
         p
             Orbital period(s) as a float or a 1D vector.
         a
@@ -311,7 +309,7 @@ class RoadRunnerModel(TransitModel):
                              self.parallel, splimit, self.nsamples[0], self.exptimes[0], ldp[0, 0], self._t0,
                              self._dt, istar[0, 0], self._rules, self.ng)
 
-        npv = 1 if isscalar(p) else p.size
+        npv = 1 if isscalar(p) else atleast_1d(p).size
         ldc = atleast_2d(ldc)
         if ldc.ndim == 2:
             # Normalize the limb darkening coefficients to a 3D array with a shape

@@ -126,8 +126,11 @@ polynomial. Some details to be aware of:
 
 Other differences to be aware of:
 
-- The OpenCL `set_data` does not accept `epids`, so the epoch indexing used for TTV modelling is
-  unavailable on the GPU.
+- `RoadRunnerModelCL` supports a separate transit centre for each epoch, given with `epids` as for
+  `RoadRunnerModel`. The other OpenCL models accept `epids` in `set_data` but ignore it.
+- The small planet approximation of `RoadRunnerModel` is not used: `RoadRunnerModelCL` ignores its
+  ``small_planet_limit``.
+- The OpenCL models cannot be pickled, so they cannot be used with `multiprocessing`.
 - The CPU and OpenCL implementations aim for the same functionality, but the CPU side is further
   ahead. Not every feature of a CPU model is available in its OpenCL counterpart.
 

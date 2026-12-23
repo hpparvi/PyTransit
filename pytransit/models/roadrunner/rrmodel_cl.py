@@ -33,7 +33,7 @@ from ..opencltransitmodel import OpenCLTransitModel, build_program, dtype_for_pr
 from .._deprecation import deprecated_evaluation_method
 from meepmeep.backends.opencl import read_kernel_source, build_options
 
-from .common import quadrature_rules, profile_grid, radius_ratio_array, CUBIC_MATRICES
+from .common import population_arrays, quadrature_rules, profile_grid, radius_ratio_array, CUBIC_MATRICES
 
 
 __all__ = ['RoadRunnerModelCL']
@@ -179,7 +179,6 @@ class RoadRunnerModelCL(OpenCLTransitModel):
         self.nptb = 0
         self.npb = 0
         self.f = None
-        self.pv = array([])
 
         self.time = None
         self.lcids = None
@@ -200,7 +199,8 @@ class RoadRunnerModelCL(OpenCLTransitModel):
         self._b_xyc = None       # Taylor series coefficients for the (x, y) position
         self._b_bbs = None       # Transit bounding boxes per (pv, lc)
         self._b_f = None         # Flux buffer
-        self._b_p = None         # Parameter vector buffer
+        self._b_t0s = None       # Transit centres per (pv, lc)
+        self._b_ps = None        # Orbital periods
 
 
         # MeepMeep's device functions are prepended to the model source: `sep_c2` is the twin of
@@ -271,8 +271,8 @@ class RoadRunnerModelCL(OpenCLTransitModel):
         self._kernel_args_set = False
 
     def evaluate(self, k: Union[float, ndarray], ldc: ndarray, t0: Union[float, ndarray], p: Union[float, ndarray],
-                 a: Union[float, ndarray], i: Union[float, ndarray], e: Optional[Union[float, ndarray]] = None,
-                 w: Optional[Union[float, ndarray]] = None, copy: bool = True) -> ndarray:
+                 a: Union[float, ndarray], i: Union[float, ndarray], e: Union[float, ndarray] = 0.0,
+                 w: Union[float, ndarray] = 0.0, copy: bool = True) -> ndarray:
         """Evaluate the transit model for a set of scalar or vector parameters.
 
         Parameters
@@ -285,7 +285,10 @@ class RoadRunnerModelCL(OpenCLTransitModel):
         ldc
             Limb darkening coefficients as a 1D or 2D array.
         t0
-            Transit center(s) as a float or a 1D vector.
+            Transit center(s) as a float, a 1D vector, or a 2D ``(npv, nep)`` array with one column per
+            epoch index given in `set_data`. A float is shared by all the epochs, as is a 1D vector with
+            one value per parameter vector. For a single parameter vector, a 1D vector gives the transit
+            center for each epoch.
         p
             Orbital period(s) as a float or a 1D vector.
         a
@@ -311,23 +314,15 @@ class RoadRunnerModelCL(OpenCLTransitModel):
         ndarray
             Modelled flux either as a 1D or 2D ndarray.
         """
-        npv = 1 if isscalar(t0) else len(t0)
-        k = radius_ratio_array(k, npv)
-        nk = k.shape[1]
+        npv = 1 if isscalar(p) else atleast_1d(p).size
+        e = 0.0 if e is None else e
+        w = 0.0 if w is None else w
+        return self._evaluate(radius_ratio_array(k, npv), *population_arrays(t0, p, a, i, e, w, nep=self.nep), ldc, copy)
 
-        if e is None:
-            e, w = 0.0, 0.0
-
-        pvp = empty((npv, nk + 6), dtype=self.dtype)
-        pvp[:, :nk] = k
-        pvp[:, nk] = t0
-        pvp[:, nk + 1] = p
-        pvp[:, nk + 2] = a
-        pvp[:, nk + 3] = i
-        pvp[:, nk + 4] = e
-        pvp[:, nk + 5] = w
-
-        return self._evaluate_pv(pvp, ldc, copy)
+    @property
+    def nep(self) -> int:
+        """Number of epochs the light curves refer to: the largest epoch index plus one."""
+        return int(self.epids.max()) + 1
 
     @deprecated_evaluation_method()
     def evaluate_ps(self, k, ldc, t0, p, a, i, e=0., w=0., copy=True) -> ndarray:
@@ -399,7 +394,7 @@ class RoadRunnerModelCL(OpenCLTransitModel):
         npb, ng = int(self.npb), self.ng
 
         if self._b_f is not None:
-            for name in ('_b_f', '_b_p', '_b_ks', '_b_ldp', '_b_istar', '_b_ldm', '_b_gcs', '_b_n1s',
+            for name in ('_b_f', '_b_t0s', '_b_ps', '_b_ks', '_b_ldp', '_b_istar', '_b_ldm', '_b_gcs', '_b_n1s',
                          '_b_coef', '_b_valid', '_b_xyc', '_b_bbs'):
                 getattr(self, name).release()
 
@@ -407,7 +402,8 @@ class RoadRunnerModelCL(OpenCLTransitModel):
         self.f = zeros((npv, self.nptb), self.dtype)
         self._kernel_args_set = False
         self._b_f = cl.Buffer(self.ctx, mf.WRITE_ONLY, self.time.nbytes * npv)
-        self._b_p = None
+        self._b_t0s = cl.Buffer(self.ctx, mf.READ_ONLY, npv * int(self.nlc) * nb)
+        self._b_ps = cl.Buffer(self.ctx, mf.READ_ONLY, npv * nb)
         self._b_ks = cl.Buffer(self.ctx, mf.READ_ONLY, npv * npb * nb)
         self._b_ldp = cl.Buffer(self.ctx, mf.READ_ONLY, npv * npb * self.nmu * nb)
         self._b_istar = cl.Buffer(self.ctx, mf.READ_ONLY, npv * npb * nb)
@@ -425,8 +421,7 @@ class RoadRunnerModelCL(OpenCLTransitModel):
         Only the global sizes vary from call to call, so setting the arguments once and
         enqueuing with `cl.enqueue_nd_range_kernel` avoids PyOpenCL re-marshalling every
         argument on each launch. The arguments are invalidated whenever a buffer is
-        reallocated, which happens in `init_integration`, `set_data`, `_allocate`, and when
-        the shape of the parameter vector array changes.
+        reallocated, which happens in `init_integration`, `set_data`, and `_allocate`.
         """
         self._k_ldm.set_args(self._b_ks, self._b_ldp, self._b_rules,
                              self.dtype(self._t0), self.dtype(self._dt), int32(self.nmu), int32(self.nq),
@@ -434,33 +429,27 @@ class RoadRunnerModelCL(OpenCLTransitModel):
         self._k_coefficients.set_args(self._b_ldm, self._b_n1s, self._b_cm, int32(self.ng), self._b_coef)
         self._k_flux.set_args(self._b_time, self._b_ks, self._b_istar, self._b_gcs, self._b_n1s,
                               self._b_coef, self._b_valid, self._b_xyc, self._b_bbs, int32(self.ng),
-                              self._b_lcids, self._b_pbids, self._b_p, self._b_nsamples, self._b_etimes,
-                              self.spv, self.nlc, self.npb, self._b_f)
+                              self._b_lcids, self._b_pbids, self._b_t0s, self._b_ps, self._b_nsamples,
+                              self._b_etimes, self.nlc, self.npb, self._b_f)
         self._kernel_args_set = True
 
     def _evaluate_pv(self, pvp: ndarray, ldc: ndarray, copy: bool = True) -> ndarray:
-        # Implementation shared with the supported `evaluate` method, so that calling
-        # `evaluate` does not raise the deprecation warning.
-        mf = cl.mem_flags
-        pvp = atleast_2d(asarray(pvp, dtype=self.dtype))
-        npv = pvp.shape[0]
-        npb = int(self.npb)
+        """Evaluate the model for rows of ``[k_0, ..., k_n, t0, p, a, i, e, w]``, shared by the deprecated methods."""
+        pvp = atleast_2d(asarray(pvp, dtype=float64))
         nk = pvp.shape[1] - 6
+        return self._evaluate(pvp[:, :nk], *population_arrays(*pvp[:, nk:].T, nep=self.nep), ldc, copy)
+
+    def _evaluate(self, k: ndarray, t0: ndarray, p: ndarray, a: ndarray, i: ndarray, e: ndarray, w: ndarray,
+                  ldc: ndarray, copy: bool = True) -> ndarray:
+        """Evaluate the model for double precision parameters with the shapes from `population_arrays`."""
+        npv, nk = k.shape
+        npb = int(self.npb)
 
         if nk != 1 and nk != npb:
             raise ValueError('Radius ratios should be given either as an [npv, 1] or [npv, npb] array.')
 
         if self.npv != npv:
             self._allocate(npv)
-
-        # The parameter vector buffer depends on the number of radius ratios as well.
-        if self._b_p is None or self.pv.shape != pvp.shape:
-            if self._b_p is not None:
-                self._b_p.release()
-            self.pv = zeros(pvp.shape, self.dtype)
-            self.spv = uint32(pvp.shape[1])
-            self._b_p = cl.Buffer(self.ctx, mf.READ_ONLY, self.pv.nbytes)
-            self._kernel_args_set = False
 
         # Normalise the limb darkening coefficients to a 3D array with a shape (npv, npb, nldc),
         # as in the Numba model.
@@ -486,26 +475,27 @@ class RoadRunnerModelCL(OpenCLTransitModel):
         istar = istar.reshape((npv, npb))
 
         # Radius ratios per passband, and the parameter vector validity as in the Numba model
-        ks = empty((npv, npb), self.dtype)
-        ks[:, :] = pvp[:, :nk]
+        ks = empty((npv, npb))
+        ks[:, :] = k
         # Taylor series expansion of the sky position and the transit bounding box, computed as
         # `model_full.rr_precompute` computes them so that both backends evaluate the same orbit.
         # The solvers and the expansion point placement stay on the host by MeepMeep's contract;
         # the device only evaluates the polynomial.
-        orb = [ascontiguousarray(pvp[:, nk + j], float64) for j in range(1, 6)]
+        orb = [ascontiguousarray(x) for x in (p, a, i, e, w)]
         valid = valid_orbits(*orb) & ~isnan(ldp[:, 0, 0]) & ((ks > 0.0) & (ks <= 1.0)).all(1)
-        xyc, bbs = expansion_arrays(valid, *orb, ks.max(1).astype(float64),
+        xyc, bbs = expansion_arrays(valid, *orb, ks.max(1),
                                     asarray(self.exptimes, dtype=float64))
 
-        cl.enqueue_copy(self.queue, self._b_ks, ks)
+        cl.enqueue_copy(self.queue, self._b_ks, ks.astype(self.dtype))
         cl.enqueue_copy(self.queue, self._b_ldp, ldp.astype(self.dtype))
         cl.enqueue_copy(self.queue, self._b_istar, istar.astype(self.dtype))
         cl.enqueue_copy(self.queue, self._b_valid, valid.astype(int32))
         cl.enqueue_copy(self.queue, self._b_xyc, ascontiguousarray(xyc, self.dtype).ravel())
         cl.enqueue_copy(self.queue, self._b_bbs, ascontiguousarray(bbs, self.dtype).ravel())
 
-        self.pv[:] = pvp
-        cl.enqueue_copy(self.queue, self._b_p, self.pv)
+        # Each light curve has its own transit centre on the device, which hides the epochs from the kernel.
+        cl.enqueue_copy(self.queue, self._b_t0s, ascontiguousarray(t0[:, self.epids], self.dtype))
+        cl.enqueue_copy(self.queue, self._b_ps, ascontiguousarray(p, self.dtype))
 
         if not self._kernel_args_set:
             self._set_kernel_args()

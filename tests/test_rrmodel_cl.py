@@ -648,3 +648,85 @@ class TestEpochFolding:
         assert (tc.exptimes == 0.0).all()
         assert allclose(tc.exptimes, tm.exptimes)
 
+
+
+@pytest.mark.parametrize('precision', ['single', 'double'])
+class TestTransitCentres:
+    """The transit centres are given as in the Numba model, also with one for each epoch."""
+    p, a, i = 2.0, 6.0, 0.49 * pi
+    ldc = [0.6, 0.5]
+    t0s = array([0.0, 2.008, 3.995])
+    lcids = repeat([0, 1, 2, 3], 200)
+    epids = [0, 2, 1, 2]
+    times = linspace(-0.12, 0.12, 200)
+
+    def models(self, clenv, precision, epids=None):
+        ctx, queue = clenv
+        time = (self.times + self.p * array(self.epids)[:, None]).ravel()
+        tms = RoadRunnerModel('power-2'), RoadRunnerModelCL('power-2', cl_ctx=ctx, cl_queue=queue, precision=precision)
+        for tm in tms:
+            tm.set_data(time, lcids=self.lcids, pbids=[0, 1, 0, 1], nsamples=[1, 3, 1, 3], exptimes=[0.0, 0.02, 0.0, 0.02],
+                        epids=self.epids if epids is None else epids)
+        return tms
+
+    def compare(self, tms, *args):
+        numba, opencl = (tm.evaluate(*args) for tm in tms)
+        assert numba.shape == opencl.shape and numba.min() < 0.995
+        assert npabs(numba - opencl).max() < (4e-6 if opencl.dtype == float32 else 5e-8)
+        return opencl.copy()        # The model reuses the array it returns
+
+    def test_one_centre_per_epoch(self, clenv, precision):
+        tms = self.models(clenv, precision)
+        ldc = [self.ldc, self.ldc]
+        flux = self.compare(tms, 0.1, ldc, self.t0s, self.p, self.a, self.i)
+        assert array_equal(flux, tms[1].evaluate(0.1, ldc, self.t0s[None], self.p, self.a, self.i))
+        assert npabs(flux - tms[1].evaluate(0.1, ldc, 0.0, self.p, self.a, self.i)).max() > 1e-3
+
+    def test_one_centre_per_parameter_vector_and_epoch(self, clenv, precision):
+        o = array([1.0, 1.0, 1.0])
+        t0 = self.t0s + array([0.0, 0.001, -0.002])[:, None]
+        k = array([[0.1, 0.09], [0.11, 0.1], [0.09, 0.12]])
+        self.compare(self.models(clenv, precision), k, tile(self.ldc, (3, 2)), t0, self.p * o, self.a * o, self.i * o,
+                     array([0.0, 0.1, 0.2]), 0.4 * o)
+
+    def test_centres_shared_by_the_epochs(self, clenv, precision):
+        tms = self.models(clenv, precision)
+        o = array([1.0, 1.0])
+        self.compare(tms, 0.1, [self.ldc, self.ldc], 0.001, self.p, self.a, self.i)
+        self.compare(tms, 0.1, tile(self.ldc, (2, 2)), 0.001, self.p * o, self.a, self.i)
+        self.compare(tms, 0.1, tile(self.ldc, (2, 2)), array([0.0, 0.002]), self.p * o, self.a, self.i)
+
+    def test_epids_changed_after_an_evaluation(self, clenv, precision):
+        tms = self.models(clenv, precision, epids=[0, 0, 0, 0])
+        self.compare(tms, 0.1, [self.ldc, self.ldc], 0.0, self.p, self.a, self.i)
+        for tm in tms:
+            tm.epids = array(self.epids)
+        self.compare(tms, 0.1, [self.ldc, self.ldc], self.t0s, self.p, self.a, self.i)
+
+    def test_a_bad_centre_affects_only_its_own_epoch(self, clenv, precision):
+        tc = self.models(clenv, precision)[1]
+        ldc = [self.ldc, self.ldc]
+        reference = tc.evaluate(0.1, ldc, self.t0s, self.p, self.a, self.i).copy()
+        for bad in (float('nan'), float('inf')):
+            flux = tc.evaluate(0.1, ldc, array([0.0, bad, 3.995]), self.p, self.a, self.i)
+            m = self.lcids == 2
+            assert isnan(flux[m]).all() and array_equal(flux[~m], reference[~m])
+
+    @pytest.mark.parametrize('t0', [[0.0, 2.0], [0.0, 2.0, 4.0, 6.0]])
+    def test_wrong_number_of_centres_raises(self, clenv, precision, t0):
+        for tm in self.models(clenv, precision):
+            with pytest.raises(ValueError, match='zero epoch|epochs'):
+                tm.evaluate(0.1, [self.ldc, self.ldc], t0, self.p, self.a, self.i)
+
+    def test_eccentricity_without_the_argument_of_periastron(self, clenv, precision):
+        tms = self.models(clenv, precision)
+        self.compare(tms, 0.1, [self.ldc, self.ldc], self.t0s, self.p, self.a, self.i, 0.2)
+        flux = tms[1].evaluate(0.1, [self.ldc, self.ldc], self.t0s, self.p, self.a, self.i, e=None, w=0.3)
+        assert isfinite(flux).all()
+
+    def test_deprecated_parameter_array(self, clenv, precision):
+        tc = self.models(clenv, precision)[1]
+        pvp = array([[0.1, 0.09, 0.001, self.p, self.a, self.i, 0.1, 0.4], [0.1, 0.1, 0.0, self.p, self.a, self.i, 0.0, 0.0]])
+        with pytest.warns(Warning, match='deprecated'):
+            flux = tc.evaluate_pv(pvp, tile(self.ldc, (2, 2))).copy()
+        assert array_equal(flux, tc.evaluate(pvp[:, :2], tile(self.ldc, (2, 2)), *pvp[:, 2:].T))

@@ -306,6 +306,22 @@ class TestZeroEpochShapes:
         with pytest.raises(ValueError, match='epoch'):
             self._model(name, (0, 1, 2)).evaluate(*self._shape(name), LDC, array([[0.0, 0.01]]), *self.args)
 
+    @pytest.mark.parametrize('epids', [(0, 0), (0, 1)])
+    def test_too_many_epochs(self, name, epids):
+        """Extra zero epochs mean missing epoch indices, or a population given with a scalar period."""
+        with pytest.raises(ValueError, match='epids'):
+            self._model(name, epids).evaluate(*self._shape(name), LDC, array([0.0, 0.01, 0.02]), *self.args)
+
+    def test_epoch_indices_set_directly(self, name):
+        """The TTV log posterior functions set the epoch indices after setting the data."""
+        tm = self._model(name, (0, 0, 0))
+        tm.epids = array([0, 1, 2])
+        t0 = array([0.0, 0.01, 0.02])
+        expected = self._model(name, (0, 1, 2)).evaluate(*self._shape(name), LDC, t0, *self.args)
+        assert abs(tm.evaluate(*self._shape(name), LDC, t0, *self.args) - expected).max() == 0.0
+        assert abs(tm.evaluate(*self._shape(name), LDC, 0.01, *self.args) -
+                   self._model(name, (0, 0, 0)).evaluate(*self._shape(name), LDC, 0.01, *self.args)).max() == 0.0
+
     def test_unused_epoch_indices(self, name):
         """The epoch indices set the column of t0, also when some of them are not used."""
         flux = self._model(name, (0, 2)).evaluate(*self._shape(name), LDC, array([[0.0, 9.0, 0.01]]), *self.args)
@@ -317,6 +333,13 @@ class TestZeroEpochShapes:
         with pytest.raises(ValueError, match='a '):
             self._model(name).evaluate(*shape, tile(LDC, (3, 1, 1)), zeros(3), full(3, 4.0), array([13.0, 13.0]),
                                        0.49 * pi)
+
+    def test_too_many_zero_epochs_in_the_transmission_spectroscopy_model(self):
+        from pytransit import TSModel
+        tm = TSModel('quadratic')
+        tm.set_data(TIMES)
+        with pytest.raises(ValueError, match='one zero epoch'):
+            tm.evaluate(full((1, 2), 0.1), tile(LDC, (2, 1)), array([0.0, 0.01]), *self.args)
 
     def test_scalar_t0_in_the_transmission_spectroscopy_model(self):
         from pytransit import TSModel

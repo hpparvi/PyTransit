@@ -410,9 +410,8 @@ inline REAL rr_flux_sample(const REAL z, const REAL k, const REAL istar,
 
 /* The transit model for a population of parameter vectors.
 
-   Global size (npv, npt). The parameter vectors are rows of `pv_pop` laid out as
-   [k_0, ..., k_{nk-1}, t0, p, a, i, e, w]; the radius ratios are read from `ks`, which the host
-   has broadcast to one per passband. */
+   Global size (npv, npt). The host has broadcast the radius ratios in `ks` to one per passband, and
+   the transit centres in `t0s` from one per epoch to one per light curve. */
 __kernel void rr_flux(__global const REAL *times,    /* (npt,)                */
                       __global const REAL *ks,       /* (npv, npb)            */
                       __global const REAL *istar,    /* (npv, npb)            */
@@ -425,10 +424,11 @@ __kernel void rr_flux(__global const REAL *times,    /* (npt,)                */
                       const int ng,
                       __global const uint *lcids,    /* (npt,)                */
                       __global const uint *pbids,    /* (nlc,)                */
-                      __global const REAL *pv_pop,   /* (npv, pv_length)      */
+                      __global const REAL *t0s,      /* (npv, nlc)            */
+                      __global const REAL *ps,       /* (npv,)                */
                       __global const uint *nss,      /* (nlc,)                */
                       __global const REAL *exptimes, /* (nlc,)                */
-                      const uint pv_length, const uint nlc, const uint npb,
+                      const uint nlc, const uint npb,
                       __global REAL *flux)           /* (npv, npt)            */
 {
     const uint i_pv = get_global_id(0);
@@ -444,9 +444,7 @@ __kernel void rr_flux(__global const REAL *times,    /* (npt,)                */
     const uint lcid = lcids[i_tm];
     const uint pbid = pbids[lcid];
     const uint ipp  = i_pv * npb + pbid;
-    const uint nks  = pv_length - 6;
 
-    __global const REAL *pv = &pv_pop[i_pv * pv_length + nks];
     __global const REAL *coef_pb = coef + ipp * (ng - 3) * 4;
 
     const uint ns = nss[lcid];
@@ -455,12 +453,20 @@ __kernel void rr_flux(__global const REAL *times,    /* (npt,)                */
     const REAL gc = gcs[ipp];
     const int n1 = n1s[ipp];
     const REAL ist = istar[ipp];
+    const REAL t0 = t0s[i_pv * nlc + lcid];
+    const REAL p = ps[i_pv];
 
     /* Fold the sample into the epoch around the transit centre. As in the Numba model the fold
        uses the unshifted sample time and the supersampling offsets are added to the centred
        time, so a sample never lands in a neighbouring epoch. */
-    const REAL epoch = floor((times[i_tm] - pv[0] + (REAL)0.5 * pv[1]) / pv[1]);
-    const REAL tcen  = times[i_tm] - (pv[0] + epoch * pv[1]);
+    const REAL epoch = floor((times[i_tm] - t0 + (REAL)0.5 * p) / p);
+    const REAL tcen  = times[i_tm] - (t0 + epoch * p);
+
+    /* A transit centre that is not finite makes only the light curves of its own epoch invalid. */
+    if (isnan(tcen)){
+        flux[gid] = NAN;
+        return;
+    }
 
     /* The Taylor expansion of the position is only valid near the transit, so anything outside
        the bounding box is out of transit by construction and must not be evaluated. */

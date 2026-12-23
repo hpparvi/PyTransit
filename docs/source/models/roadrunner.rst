@@ -68,9 +68,11 @@ in the process, and it is capped at the ``NUMBA_NUM_THREADS`` value fixed when N
 
 **Small planet approximation.** For a single light curve with a radius ratio at or below
 ``small_planet_limit`` (0.01 by default), the model approximates the mean blocked intensity by the
-intensity at the planet's centre. The error grows roughly quadratically with the radius ratio:
-below 1 ppm at the default limit, about 100 ppm at :math:`k = 0.05`. Raise the limit only if speed
-matters more than ppm accuracy, and pass ``None`` or ``0.0`` to disable it.
+intensity at the planet's centre. The error is largest when the planet crosses the stellar limb: 5
+to 10 ppm at the default limit, where the transit is about 100 ppm deep, and up to 350 ppm at
+:math:`k = 0.05`. With the whole planet in front of the star, it is about 0.1 ppm at the default
+limit and 20 ppm at :math:`k = 0.05`. Raise the limit only if speed matters more than accuracy, and
+pass ``None`` or ``0.0`` to disable it.
 
 How it works
 ------------

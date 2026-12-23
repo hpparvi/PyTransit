@@ -327,7 +327,7 @@ def population_arrays(t0, p, a, i, e, w, epochs: bool = True, npv: Optional[int]
     ------
     ValueError
         If the size of a parameter matches neither one nor the number of parameter vectors, or if
-        there are fewer zero epochs than epochs.
+        the number of zero epochs per parameter vector is neither one nor `nep`.
     """
     p, a, i, e, w = (atleast_1d(x).astype(float) for x in (p, a, i, e, w))
     npv = p.size if npv is None else npv
@@ -345,11 +345,15 @@ def population_arrays(t0, p, a, i, e, w, epochs: bool = True, npv: Optional[int]
     else:
         t0 = t0.reshape((npv, -1))
     if not epochs:
+        if t0.shape[1] != 1:
+            raise ValueError(f"The model takes one zero epoch per parameter vector, got {t0.shape[1]}.")
         return t0[:, 0].copy(), p, a, i, e, w
     if t0.shape[1] == 1 and nep > 1:
         t0 = broadcast_to(t0, (npv, nep)).copy()
-    elif t0.shape[1] < nep:
-        raise ValueError(f"The light curves refer to {nep} epochs, but t0 has only {t0.shape[1]} per parameter vector.")
+    elif t0.shape[1] != nep:
+        raise ValueError(f"The light curves refer to {nep} epoch(s), but t0 has {t0.shape[1]} zero epochs for each of the "
+                         f"{npv} parameter vector(s). Give the epoch index of each light curve to `set_data` as `epids` to "
+                         f"use several zero epochs, or give the period as an array to evaluate a population.")
     return t0, p, a, i, e, w
 
 

@@ -145,7 +145,7 @@ Epochs
 ------
 
 `epids` maps each light curve to an *epoch index*, which lets a light curve be linked to its own
-zero epoch and period. This is what makes transit timing variation (TTV) modelling possible: each
+zero epoch. This is what makes transit timing variation (TTV) modelling possible: each
 transit gets an independent mid-transit time while everything else stays shared.
 
 .. code-block:: python
@@ -153,7 +153,12 @@ transit gets an independent mid-transit time while everything else stays shared.
     tm.set_data(time, lcids=lcids, pbids=pbids, epids=[0, 1, 2])
 
 Like `pbids`, `epids` has one element per light curve. If it is not given, all the light curves
-share a single epoch.
+share a single epoch. The transit centres are then given to `evaluate` as an array with one value for
+each epoch, or as an ``(npv, nep)`` array for several parameter vectors:
+
+.. code-block:: python
+
+    flux = tm.evaluate(k=0.1, ldc=[0.2, 0.1], t0=[0.0, 1.002, 1.997], p=1.0, a=3.0, i=0.5*pi)
 
 .. plot::
     :include-source: False
