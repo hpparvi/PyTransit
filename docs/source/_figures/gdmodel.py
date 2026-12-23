@@ -217,9 +217,10 @@ def plot_integration(pres=20, tres=60):
     c = solve2d(0.0, P, A, arccos(B / A), 0.0, 0.0)
 
     xp, yp = create_planet_xy(pres)
-    times, table = calculate_luminosity_interpolation_table(tres, K, xp, yp, sl, cl, c, mstar, tm.rstar, ostar,
-                                                            TPOLE, gpole, f, sphi, cphi, BETA, ldc,
+    times, table = calculate_luminosity_interpolation_table(tres, array([K]), xp, yp, sl, cl, c, mstar, tm.rstar,
+                                                            ostar, TPOLE, gpole, f, sphi, cphi, BETA, ldc,
                                                             tm._flux_table, tm._teff0, tm._dteff, tm.accurate_mu)
+    times = times[0]              # The table has a row for each passband, and the example model has one
     centres = array([xy_taylor_st(t, sl, cl, c) for t in times])
 
     res = 300
