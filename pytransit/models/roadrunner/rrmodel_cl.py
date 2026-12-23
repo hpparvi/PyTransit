@@ -319,11 +319,6 @@ class RoadRunnerModelCL(OpenCLTransitModel):
         w = 0.0 if w is None else w
         return self._evaluate(radius_ratio_array(k, npv), *population_arrays(t0, p, a, i, e, w, nep=self.nep), ldc, copy)
 
-    @property
-    def nep(self) -> int:
-        """Number of epochs the light curves refer to: the largest epoch index plus one."""
-        return int(self.epids.max()) + 1
-
     @deprecated_evaluation_method()
     def evaluate_ps(self, k, ldc, t0, p, a, i, e=0., w=0., copy=True) -> ndarray:
         """Evaluate the transit model for a set of scalar parameters.

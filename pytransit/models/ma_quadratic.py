@@ -29,11 +29,12 @@
 from typing import Union, Optional, List
 
 from numba import set_num_threads, config as numba_config
-from numpy import ndarray, array, squeeze, atleast_2d, atleast_1d, zeros, asarray, inf, isscalar
+from numpy import ndarray, squeeze, atleast_1d, asarray, isscalar, zeros
 
 from .numba.ma_quadratic_nb import (calculate_interpolation_tables, quadratic_model_v, quadratic_model_s,
                                     quadratic_model_s_parallel)
 from ._deprecation import deprecated_evaluation_method
+from .roadrunner.common import population_arrays, radius_ratio_array
 from .transitmodel import TransitModel
 
 __all__ = ['QuadraticModel']
@@ -98,7 +99,10 @@ class QuadraticModel(TransitModel):
         ldc
             Limb darkening coefficients as a 1D or 2D array.
         t0
-            Transit center(s) as a float or a 1D vector.
+            Transit center(s) as a float, a 1D vector, or a 2D ``(npv, nep)`` array with one column per
+            epoch index given in `set_data`. A float is shared by all the epochs, as is a 1D vector with
+            one value per parameter vector. For a single parameter vector, a 1D vector gives the transit
+            center for each epoch.
         p
             Orbital period(s) as a float or a 1D vector.
         a
@@ -132,23 +136,10 @@ class QuadraticModel(TransitModel):
         # Parameter population branch
         # ---------------------------
         else:
-            ldc = atleast_2d(ldc)
-            k, t0, p, a, i = asarray(k), asarray(t0), asarray(p), asarray(a), asarray(i)
-
-            if k.ndim == 1:
-                k = k.reshape((k.size, 1))
-
-            if t0.ndim == 1:
-                t0 = t0.reshape((t0.size, 1))
-
-            npv = p.size
-            e = zeros(npv) if e is None else asarray(e)
-            w = zeros(npv) if w is None else asarray(w)
-
-            if ldc.ndim == 3:
-                ldc = ldc.reshape([npv, -1])
-
-            flux = quadratic_model_v(self.time, k, t0, p, a, i, e, w, ldc,
+            npv = atleast_1d(p).size
+            k = radius_ratio_array(k, npv)
+            t0, p, a, i, e, w = population_arrays(t0, p, a, i, 0.0 if e is None else e, 0.0 if w is None else w, nep=self.nep)
+            flux = quadratic_model_v(self.time, k, t0, p, a, i, e, w, self._population_ldc(ldc, npv),
                                      self.lcids, self.pbids, self.epids, self.nsamples, self.exptimes, self.npb,
                                      self.ed, self.ld, self.le, self.kt, self.zt, self.interpolate)
 
@@ -198,10 +189,10 @@ class QuadraticModel(TransitModel):
 
         ldc = asarray(ldc)
         k = asarray(k)
-        t0 = asarray(t0)
 
         if self.time is None:
             raise ValueError("Need to set the data before calling the transit model.")
+        t0 = self._zero_epochs(t0)
 
         if ldc.ndim == 2 and ldc.shape[0] == self.npb:
             ldc = ldc.ravel()

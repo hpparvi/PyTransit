@@ -15,9 +15,10 @@
 #  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 from typing import Union
-from numpy import ndarray, squeeze, zeros, asarray, isscalar
+from numpy import ndarray, squeeze, asarray, atleast_1d, isscalar
 from .numba.ma_uniform_nb import uniform_model_v, uniform_model_s
 from ._deprecation import deprecated_evaluation_method
+from .roadrunner.common import population_arrays, radius_ratio_array
 from .transitmodel import TransitModel
 
 __all__ = ['UniformModel']
@@ -70,6 +71,10 @@ class UniformModel(TransitModel):
         self.is_eclipse = eclipse
         self._zsign = -1.0 if self.is_eclipse else 1.0
 
+    def _evaluate_s(self, k, t0, p, a, i, e, w) -> ndarray:
+        return uniform_model_s(self.time, asarray(k), self._light_curve_zero_epochs(t0), p, a, i, e, w, self.lcids,
+                               self.pbids, self.nsamples, self.exptimes, zsign=self._zsign)
+
     def evaluate(self, k: npfloat, t0: npfloat, p: npfloat, a: npfloat, i: npfloat, e: npfloat = None, w: npfloat = None,
                  copy: bool = True) -> ndarray:
         """Evaluates the uniform transit model for a set of scalar or vector parameters.
@@ -79,7 +84,10 @@ class UniformModel(TransitModel):
         k
             Radius ratio(s) either as a single float, 1D vector, or 2D array.
         t0
-            Transit center(s) as a float or a 1D vector.
+            Transit center(s) as a float, a 1D vector, or a 2D ``(npv, nep)`` array with one column per
+            epoch index given in `set_data`. A float is shared by all the epochs, as is a 1D vector with
+            one value per parameter vector. For a single parameter vector, a 1D vector gives the transit
+            center for each epoch.
         p
             Orbital period(s) as a float or a 1D vector.
         a
@@ -102,27 +110,20 @@ class UniformModel(TransitModel):
         Transit model
         """
 
-        k = asarray(k)
-
         # Scalar parameters branch
         # ------------------------
         if isscalar(p):
             e = 0. if e is None else e
             w = 0. if w is None else w
-            flux = uniform_model_s(self.time, k, t0, p, a, i, e, w, self.lcids, self.pbids, self.nsamples,
-                                   self.exptimes, zsign=self._zsign)
+            flux = self._evaluate_s(k, t0, p, a, i, e, w)
 
         # Parameter population branch
         # ---------------------------
         else:
-            npv = t0.size
-            e = zeros(npv) if e is None else asarray(e)
-            w = zeros(npv) if w is None else asarray(w)
-
-            if k.ndim == 1:
-                k = k.reshape((k.size,1))
-
-            flux = uniform_model_v(self.time, k, t0, p, a, i, e, w, self.lcids, self.pbids, self.nsamples, self.exptimes, zsign=self._zsign)
+            npv = atleast_1d(p).size
+            k = radius_ratio_array(k, npv)
+            t0, p, a, i, e, w = population_arrays(t0, p, a, i, 0.0 if e is None else e, 0.0 if w is None else w, nep=self.nep)
+            flux = uniform_model_v(self.time, k, t0[:, self.epids], p, a, i, e, w, self.lcids, self.pbids, self.nsamples, self.exptimes, zsign=self._zsign)
         return squeeze(flux)
 
     @deprecated_evaluation_method()
@@ -160,6 +161,4 @@ class UniformModel(TransitModel):
         if self.time is None:
             raise ValueError("Need to set the data before calling the transit model.")
 
-        k = asarray(k)
-        flux = uniform_model_s(self.time, k, t0, p, a, i, e, w, self.lcids, self.pbids, self.nsamples, self.exptimes, zsign=self._zsign)
-        return squeeze(flux)
+        return squeeze(self._evaluate_s(k, t0, p, a, i, e, w))

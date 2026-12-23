@@ -29,7 +29,7 @@ from math import isfinite
 from numba import njit
 from numpy import bool_, empty, ndarray
 
-__all__ = ['all_finite', 'valid_epochs', 'valid_orbit', 'valid_parameters']
+__all__ = ['all_finite', 'finite_values', 'valid_epochs', 'valid_orbit', 'valid_parameters']
 
 
 @njit(fastmath=False)
@@ -39,6 +39,15 @@ def all_finite(values: ndarray) -> bool:
         if not isfinite(values[i]):
             return False
     return True
+
+
+@njit(fastmath=False)
+def finite_values(values: ndarray) -> ndarray:
+    """Whether each value of a 1D array is finite. Used for the zero epochs, which are checked for each light curve."""
+    good = empty(values.size, bool_)
+    for i in range(values.size):
+        good[i] = isfinite(values[i])
+    return good
 
 
 @njit(fastmath=False)

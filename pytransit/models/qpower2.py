@@ -34,10 +34,11 @@ This module offers the QPower2 class implementing the transit model by Maxted & 
 """
 from typing import Union, Optional
 
-from numpy import squeeze, ndarray, array, asarray, zeros, isscalar
+from numpy import squeeze, ndarray, asarray, atleast_1d, isscalar
 
 from .numba.qpower2_nb import qpower2_model_s, qpower2_model_v
 from ._deprecation import deprecated_evaluation_method
+from .roadrunner.common import population_arrays, radius_ratio_array
 from .transitmodel import TransitModel
 
 __all__ = ['QPower2Model']
@@ -45,6 +46,10 @@ __all__ = ['QPower2Model']
 class QPower2Model(TransitModel):
     """QPower2 transit model by Maxted & Gill (A&A, 622, A33, 2019).
     """
+
+    def _evaluate_s(self, k, ldc, t0, p, a, i, e, w) -> ndarray:
+        return qpower2_model_s(self.time, asarray(k), self._population_ldc(ldc, 1)[0], self._light_curve_zero_epochs(t0),
+                               p, a, i, e, w, self.lcids, self.pbids, self.nsamples, self.exptimes)
 
     def evaluate(self, k: Union[float, ndarray], ldc: ndarray, t0: Union[float, ndarray], p: Union[float, ndarray],
                  a: Union[float, ndarray], i: Union[float, ndarray], e: Optional[Union[float, ndarray]] = None,
@@ -58,7 +63,10 @@ class QPower2Model(TransitModel):
         ldc
             Limb darkening coefficients as a 1D or 2D array.
         t0
-            Transit center(s) as a float or a 1D vector.
+            Transit center(s) as a float, a 1D vector, or a 2D ``(npv, nep)`` array with one column per
+            epoch index given in `set_data`. A float is shared by all the epochs, as is a 1D vector with
+            one value per parameter vector. For a single parameter vector, a 1D vector gives the transit
+            center for each epoch.
         p
             Orbital period(s) as a float or a 1D vector.
         a
@@ -82,27 +90,18 @@ class QPower2Model(TransitModel):
             Modelled flux either as a 1D or 2D ndarray.
         """
 
-        k = asarray(k)
-
         # Scalar parameters branch
         # ------------------------
         if isscalar(p):
-            if e is None:
-                e, w = 0., 0.
-
-            flux = qpower2_model_s(self.time, k, ldc, t0, p, a, i, e, w, self.lcids, self.pbids, self.nsamples, self.exptimes)
+            flux = self._evaluate_s(k, ldc, t0, p, a, i, 0.0 if e is None else e, 0.0 if w is None else w)
 
         # Parameter population branch
         # ---------------------------
         else:
-            npv = t0.size
-            e = zeros(npv) if e is None else asarray(e)
-            w = zeros(npv) if w is None else asarray(w)
-
-            if k.ndim == 1:
-                k = k.reshape((k.size,1))
-
-            flux = qpower2_model_v(self.time, k, ldc, t0, p, a, i, e, w, self.lcids, self.pbids, self.nsamples, self.exptimes)
+            npv = atleast_1d(p).size
+            k = radius_ratio_array(k, npv)
+            t0, p, a, i, e, w = population_arrays(t0, p, a, i, 0.0 if e is None else e, 0.0 if w is None else w, nep=self.nep)
+            flux = qpower2_model_v(self.time, k, self._population_ldc(ldc, npv), t0[:, self.epids], p, a, i, e, w, self.lcids, self.pbids, self.nsamples, self.exptimes)
         return squeeze(flux)
 
     @deprecated_evaluation_method()
@@ -140,6 +139,4 @@ class QPower2Model(TransitModel):
               Modelled flux as a 1D ndarray.
           """
         assert self.time is not None, "Need to set the data before calling the transit model."
-        k = asarray(k)
-        flux = qpower2_model_s(self.time, k, ldc, t0, p, a, i, e, w, self.lcids, self.pbids, self.nsamples, self.exptimes)
-        return squeeze(flux)
+        return squeeze(self._evaluate_s(k, ldc, t0, p, a, i, e, w))

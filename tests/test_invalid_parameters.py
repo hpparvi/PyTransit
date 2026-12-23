@@ -76,15 +76,15 @@ MODELS = {
                              lambda m, p: m.evaluate(full((p['npv'], 2), 0.01), p['k'], *orbit(p), rstar=p['rstar']),
                              False, nan),
     'eclipse': (EclipseModel, dict(k=0.1, rstar=1.0),
-                lambda m, p: m.evaluate(p['k'], *orbit(p), rstar=p['rstar']), False, nan),
-    'eclipse uniform': (lambda **kw: UniformModel(eclipse=True, **kw), dict(k=0.1), without_ldc, False, nan),
-    'uniform': (UniformModel, dict(k=0.1), without_ldc, False, nan),
-    'qpower2': (QPower2Model, dict(k=0.1), with_ldc, False, nan),
+                lambda m, p: m.evaluate(p['k'], *orbit(p), rstar=p['rstar']), True, nan),
+    'eclipse uniform': (lambda **kw: UniformModel(eclipse=True, **kw), dict(k=0.1), without_ldc, True, nan),
+    'uniform': (UniformModel, dict(k=0.1), without_ldc, True, nan),
+    'qpower2': (QPower2Model, dict(k=0.1), with_ldc, True, nan),
     'quadratic': (lambda **kw: QuadraticModel(interpolate=False, **kw), dict(k=0.1), with_ldc, True, inf),
     'quadratic interpolated': (lambda **kw: QuadraticModel(interpolate=True, klims=(0.05, 0.2), **kw), dict(k=0.1),
                                with_ldc, True, inf),
-    'chromosphere': (ChromosphereModel, dict(k=0.1), without_ldc, False, inf),
-    'general': (GeneralModel, dict(k=0.1), with_ldc, False, inf),
+    'chromosphere': (ChromosphereModel, dict(k=0.1), without_ldc, True, inf),
+    'general': (GeneralModel, dict(k=0.1), with_ldc, True, inf),
 }
 
 ORBIT_CASES = ([(name, bad) for name in ORBIT for bad in (nan, inf, -inf)]

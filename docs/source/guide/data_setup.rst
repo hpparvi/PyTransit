@@ -160,6 +160,9 @@ each epoch, or as an ``(npv, nep)`` array for several parameter vectors:
 
     flux = tm.evaluate(k=0.1, ldc=[0.2, 0.1], t0=[0.0, 1.002, 1.997], p=1.0, a=3.0, i=0.5*pi)
 
+A single transit centre is shared by all the epochs. The epochs are supported by the Numba models except
+`GravityDarkenedModel`, `BFModel`, and the spectroscopy models, and by `RoadRunnerModelCL`.
+
 .. plot::
     :include-source: False
 

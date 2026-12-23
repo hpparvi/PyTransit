@@ -48,10 +48,10 @@ sliced with a list:
                        p=pvp[:, 2], a=pvp[:, 3], i=pvp[:, 4],
                        e=pvp[:, 5], w=pvp[:, 6])
 
-**From ``evaluate_pv_ttv``** -- there is no replacement yet. The OpenCL models cannot express
-per-epoch transit centres through `evaluate`, because the OpenCL `set_data` does not accept
-`epids`. Use the Numba :class:`~pytransit.models.roadrunner.rrmodel.RoadRunnerModel` with `epids`
-for TTV work, or keep using this method until a replacement lands.
+**From ``evaluate_pv_ttv``** -- `QuadraticModelCL` has no replacement yet, because it ignores the
+epoch indices given to `set_data`. For TTV work, use
+:class:`~pytransit.models.roadrunner.rrmodel_cl.RoadRunnerModelCL` or one of the Numba models with
+`epids`, or keep using this method until a replacement lands.
 
 Silencing the warnings
 ----------------------

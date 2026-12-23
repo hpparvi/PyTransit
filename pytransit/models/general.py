@@ -28,11 +28,12 @@
 #  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 from typing import Union, Optional, List
 
-from numpy import ndarray, array, squeeze, atleast_2d, atleast_1d, zeros, asarray
+from numpy import ndarray, ascontiguousarray, squeeze, atleast_2d, atleast_1d, asarray, isscalar
 
-from .numba.general_nb import init_arrays, general_model_s, general_model_v, general_model_pv
+from .numba.general_nb import init_arrays, general_model_s, general_model_v
 
 from ._deprecation import deprecated_evaluation_method
+from .roadrunner.common import population_arrays, radius_ratio_array
 from .transitmodel import TransitModel
 
 __all__ = ['GeneralModel']
@@ -107,7 +108,10 @@ class GeneralModel(TransitModel):
         ldc
             Limb darkening coefficients as a 1D or 2D array.
         t0
-            Transit center(s) as a float or a 1D vector.
+            Transit center(s) as a float, a 1D vector, or a 2D ``(npv, nep)`` array with one column per
+            epoch index given in `set_data`. A float is shared by all the epochs, as is a 1D vector with
+            one value per parameter vector. For a single parameter vector, a 1D vector gives the transit
+            center for each epoch.
         p
             Orbital period(s) as a float or a 1D vector.
         a
@@ -133,25 +137,25 @@ class GeneralModel(TransitModel):
 
         # Scalar parameters branch
         # ------------------------
-        if isinstance(t0, float):
-            if e is None:
-                e, w = 0.0, 0.0
-            return self._evaluate_ps(k, ldc, t0, p, a, i, e, w, copy)
+        if isscalar(p):
+            return self._evaluate_ps(k, ldc, t0, p, a, i, 0.0 if e is None else e, 0.0 if w is None else w, copy)
 
         # Parameter population branch
         # ---------------------------
         else:
-            ldc = atleast_2d(ldc)
-            k, t0, p, a, i = asarray(k), asarray(t0), asarray(p), asarray(a), asarray(i)
-            if k.ndim == 1:
-                k = k.reshape((k.size,1))
-            npv = t0.size
-            if e is None:
-                e, w = zeros(npv), zeros(npv)
-            flux = general_model_v(self.time, k, t0, p, a, i, e, w, ldc, self.mode,
-                                   self.lcids, self.pbids, self.nsamples, self.exptimes,
-                                   self.npb, self.npol, self.nldc,
-                                   self._anm, self._avl, self._ajd, self._aje)
+            npv = atleast_1d(p).size
+            k = radius_ratio_array(k, npv)
+            t0, p, a, i, e, w = population_arrays(t0, p, a, i, 0.0 if e is None else e, 0.0 if w is None else w, nep=self.nep)
+            return self._evaluate_v(k, ldc, t0, p, a, i, e, w)
+
+    def _evaluate_v(self, k: ndarray, ldc: ndarray, t0: ndarray, p: ndarray, a: ndarray, i: ndarray, e: ndarray,
+                    w: ndarray) -> ndarray:
+        """Evaluate the model for a population with the parameter shapes from `population_arrays`."""
+        flux = general_model_v(self.time, k, t0[:, self.epids], p, a, i, e, w,
+                               self._population_ldc(ldc, p.size, self.nldc), self.mode,
+                               self.lcids, self.pbids, self.nsamples, self.exptimes,
+                               self.npb, self.npol, self.nldc,
+                               self._anm, self._avl, self._ajd, self._aje)
         return squeeze(flux)
 
     @deprecated_evaluation_method()
@@ -196,7 +200,7 @@ class GeneralModel(TransitModel):
         # Implementation shared with the supported `evaluate` method, so that calling
         # `evaluate` does not raise the deprecation warning.
 
-        ldc = asarray(ldc)
+        ldc = asarray(ldc, dtype=float).ravel()
         k = asarray(k)
 
         if self.time is None:
@@ -204,7 +208,7 @@ class GeneralModel(TransitModel):
         if ldc.size != self.nldc * self.npb:
             raise ValueError("The quadratic model needs two limb darkening coefficients per passband")
 
-        flux = general_model_s(self.time, k, t0, p, a, i, e, w, ldc, self.mode,
+        flux = general_model_s(self.time, k, self._light_curve_zero_epochs(t0), p, a, i, e, w, ldc, self.mode,
                                self.lcids, self.pbids, self.nsamples, self.exptimes,
                                self.npb, self.npol, self.nldc,
                                self._anm, self._avl, self._ajd, self._aje)
@@ -235,17 +239,14 @@ class GeneralModel(TransitModel):
             Modelled flux either as a 1D or 2D ndarray.
         """
 
-        ldc = asarray(ldc)
-        pvp = asarray(pvp)
+        pvp = atleast_2d(asarray(pvp, dtype=float))
+        nk = pvp.shape[1] - 6
 
         if self.time is None:
             raise ValueError("Need to set the data before calling the transit model.")
 
-        flux = general_model_pv(self.time, pvp, ldc, self.mode,
-                               self.lcids, self.pbids, self.nsamples, self.exptimes,
-                               self.npb, self.npol, self.nldc,
-                               self._anm, self._avl, self._ajd, self._aje)
-        return squeeze(flux)
+        t0, p, a, i, e, w = population_arrays(*pvp[:, nk:].T, nep=self.nep)
+        return self._evaluate_v(ascontiguousarray(pvp[:, :nk]), ldc, t0, p, a, i, e, w)
 
     def to_opencl(self):
         """Creates an OpenCL clone (`QuadraticModelCL`) of the transit model.

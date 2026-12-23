@@ -16,10 +16,11 @@
 from typing import Union
 
 from numba import set_num_threads, config as numba_config
-from numpy import ndarray, array, squeeze, asarray, zeros, isscalar
+from numpy import ndarray, squeeze, asarray, atleast_1d, isscalar
 
 from .numba.ma_chromosphere_nb import chromosphere_model_v, chromosphere_model_s, chromosphere_model_s_parallel
 from ._deprecation import deprecated_evaluation_method
+from .roadrunner.common import population_arrays, radius_ratio_array
 from .transitmodel import TransitModel
 
 __all__ = ['ChromosphereModel']
@@ -69,8 +70,8 @@ class ChromosphereModel(TransitModel):
 
     def _evaluate_s(self, k, t0, p, a, i, e, w) -> ndarray:
         model = chromosphere_model_s_parallel if self.parallel else chromosphere_model_s
-        return model(self.time, asarray(k, dtype='d'), t0, p, a, i, e, w, self.lcids, self.pbids, self.nsamples,
-                     self.exptimes)
+        return model(self.time, asarray(k, dtype='d'), self._light_curve_zero_epochs(t0), p, a, i, e, w, self.lcids,
+                     self.pbids, self.nsamples, self.exptimes)
 
     def evaluate(self, k: Union[float, ndarray], t0: Union[float, ndarray], p: Union[float, ndarray],
                  a: Union[float, ndarray], i: Union[float, ndarray], e: Union[float, ndarray] = None, w: Union[float, ndarray] = None,
@@ -82,7 +83,10 @@ class ChromosphereModel(TransitModel):
         k
             Radius ratio(s) either as a single float, 1D vector, or 2D array.
         t0
-            Transit center(s) as a float or a 1D vector.
+            Transit center(s) as a float, a 1D vector, or a 2D ``(npv, nep)`` array with one column per
+            epoch index given in `set_data`. A float is shared by all the epochs, as is a 1D vector with
+            one value per parameter vector. For a single parameter vector, a 1D vector gives the transit
+            center for each epoch.
         p
             Orbital period(s) as a float or a 1D vector.
         a
@@ -115,15 +119,10 @@ class ChromosphereModel(TransitModel):
         # Parameter population branch
         # ---------------------------
         else:
-            k, t0, p, a, i = asarray(k, dtype='d'), asarray(t0), asarray(p), asarray(a), asarray(i)
-            npv = p.size
-            e = zeros(npv) if e is None else asarray(e)
-            w = zeros(npv) if w is None else asarray(w)
-
-            if k.ndim == 1:
-                k = k.reshape((k.size, 1))
-
-            flux = chromosphere_model_v(self.time, k, t0, p, a, i, e, w, self.lcids, self.pbids, self.nsamples,
+            npv = atleast_1d(p).size
+            k = radius_ratio_array(k, npv)
+            t0, p, a, i, e, w = population_arrays(t0, p, a, i, 0.0 if e is None else e, 0.0 if w is None else w, nep=self.nep)
+            flux = chromosphere_model_v(self.time, k, t0[:, self.epids], p, a, i, e, w, self.lcids, self.pbids, self.nsamples,
                                         self.exptimes)
         return squeeze(flux)
 

@@ -22,13 +22,13 @@ evaluated together by `ellkepi`.
 """
 
 from numba import njit, prange
-from numpy import pi, sqrt, arctan, abs, zeros, atleast_1d, ndarray, floor, inf, copysign, full, empty, int64
+from numpy import pi, sqrt, arctan, abs, zeros, atleast_1d, ndarray, floor, inf, copysign, arange, empty
 
 from meepmeep.backends.numba.point2d import solve2d, sep_c, bounding_box
 
 from .ma_quadratic_nb import (ellke, ellkepi, supersampling_steps, bounding_box_padding, largest_radius_ratio,
                               parallel_block_layout, too_short_for_threads, infinite_flux)
-from .validity import valid_parameters
+from .validity import all_finite, finite_values, valid_orbit
 
 TWO_PI = 2.0 * pi
 FOUR_PI = 4.0 * pi
@@ -135,8 +135,7 @@ def chromosphere_z_v(zs: ndarray, k: float) -> ndarray:
 # ----------------------------------------
 @njit(parallel=True, fastmath=False)
 def chromosphere_model_v(t, k, t0, p, a, i, e, w, lcids, pbids, nsamples, exptimes):
-    t0, p, a, i, e, w = atleast_1d(t0), atleast_1d(p), atleast_1d(a), atleast_1d(i), atleast_1d(e), atleast_1d(w)
-
+    """The model for a population, with the zero epochs `t0` given as an ``(npv, nlc)`` array."""
     npv = k.shape[0]
     nk = k.shape[1]
     npt = t.size
@@ -146,7 +145,7 @@ def chromosphere_model_v(t, k, t0, p, a, i, e, w, lcids, pbids, nsamples, exptim
 
     flux = zeros((npv, npt))
     for ipv in prange(npv):
-        if not valid_parameters(k[ipv], t0[ipv], p[ipv], a[ipv], i[ipv], e[ipv], w[ipv]):
+        if not (valid_orbit(p[ipv], a[ipv], i[ipv], e[ipv], w[ipv]) and all_finite(k[ipv])):
             flux[ipv, :] = inf
             continue
 
@@ -156,14 +155,20 @@ def chromosphere_model_v(t, k, t0, p, a, i, e, w, lcids, pbids, nsamples, exptim
         bt4 += pad
         inv_p = 1.0 / p[ipv]
 
+        epoch_is_good = finite_values(t0[ipv])
         for j in range(npt):
-            epoch = floor((t[j] - t0[ipv] + 0.5 * p[ipv]) * inv_p)
-            tc = t[j] - (t0[ipv] + epoch * p[ipv])
+            ilc = lcids[j]
+            if not epoch_is_good[ilc]:
+                flux[ipv, j] = inf
+                continue
+
+            tz = t0[ipv, ilc]
+            epoch = floor((t[j] - tz + 0.5 * p[ipv]) * inv_p)
+            tc = t[j] - (tz + epoch * p[ipv])
 
             if not (bt1 <= tc <= bt4):
                 flux[ipv, j] = 1.0
             else:
-                ilc = lcids[j]
                 if nk == 1:
                     _k = k[ipv, 0]
                 else:
@@ -182,15 +187,11 @@ def chromosphere_model_v(t, k, t0, p, a, i, e, w, lcids, pbids, nsamples, exptim
 
 # Chromosphere model for scalar parameters
 # ----------------------------------------
-@njit(cache=False)
-def too_short_for_threads_s(t, t0, p, bt1, bt4, lcids, nsamples) -> bool:
-    """`too_short_for_threads` for a model with a single transit centre."""
-    return too_short_for_threads(t, full(1, t0), p, bt1, bt4, lcids, zeros(nsamples.size, int64), nsamples)
-
-
 def _create_chromosphere_model_s(parallel: bool, serial_model=None):
     def chromosphere_model_s(t, k, t0, p, a, i, e, w, lcids, pbids, nsamples, exptimes):
         """The chromosphere model for a single parameter vector.
+
+        The zero epochs `t0` are given as an ``(nlc,)`` array.
 
         Compiled both in serial and in parallel; in the parallel version the time samples are
         distributed over the numba threads in interleaved blocks (see `parallel_block_layout`).
@@ -198,7 +199,7 @@ def _create_chromosphere_model_s(parallel: bool, serial_model=None):
         k = atleast_1d(k)
         npt = t.size
 
-        if not valid_parameters(k, t0, p, a, i, e, w):
+        if not (valid_orbit(p, a, i, e, w) and all_finite(k)):
             return infinite_flux(npt)
 
         c = solve2d(0.0, p, a, i, e, w)
@@ -207,24 +208,30 @@ def _create_chromosphere_model_s(parallel: bool, serial_model=None):
         bt1 -= pad
         bt4 += pad
 
-        if parallel and too_short_for_threads_s(t, t0, p, bt1, bt4, lcids, nsamples):
+        if parallel and too_short_for_threads(t, t0, p, bt1, bt4, lcids, arange(nsamples.size), nsamples):
             return serial_model(t, k, t0, p, a, i, e, w, lcids, pbids, nsamples, exptimes)
 
         inv_p = 1.0 / p
         ss = supersampling_steps(nsamples, exptimes)
 
+        epoch_is_good = finite_values(t0)
         flux = zeros(npt)
         block, nblocks, nthreads = parallel_block_layout(npt, parallel)
         for ithread in prange(nthreads):
             for iblock in range(ithread, nblocks, nthreads):
                 for j in range(iblock * block, min((iblock + 1) * block, npt)):
-                    epoch = floor((t[j] - t0 + 0.5 * p) * inv_p)
-                    tc = t[j] - (t0 + epoch * p)
+                    ilc = lcids[j]
+                    if not epoch_is_good[ilc]:
+                        flux[j] = inf
+                        continue
+
+                    tz = t0[ilc]
+                    epoch = floor((t[j] - tz + 0.5 * p) * inv_p)
+                    tc = t[j] - (tz + epoch * p)
 
                     if not (bt1 <= tc <= bt4):
                         flux[j] = 1.0
                     else:
-                        ilc = lcids[j]
                         if k.size == 1:
                             _k = k[0]
                         else:

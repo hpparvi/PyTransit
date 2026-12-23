@@ -28,9 +28,16 @@
 #  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 from typing import Union, Optional, List
 
-from numpy import ones, ndarray, asarray, zeros, unique, atleast_1d, issubdtype, integer, float64, full
+from numpy import ones, ndarray, asarray, zeros, unique, atleast_1d, issubdtype, integer, float64, full, isscalar
 
 from ..orbits.orbits_py import ta_ip_calculate_table
+
+
+def zero_epoch_count_error(nt0: int, nep: int, npv: int) -> ValueError:
+    """The exception for a number of zero epochs that does not match the epoch indices of the data."""
+    return ValueError(f"The light curves refer to {nep} epoch(s), but t0 has {nt0} zero epochs for each of the "
+                      f"{npv} parameter vector(s). Give the epoch index of each light curve to `set_data` as `epids` to "
+                      f"use several zero epochs, or give the period as an array to evaluate a population.")
 
 
 class TransitModel(object):
@@ -165,6 +172,10 @@ class TransitModel(object):
         # -------------
         self.epids = asarray(epids) if epids is not None else zeros(self.nlc, 'int')
 
+        if self.epids.shape != (self.nlc,) or self.epids.min() < 0:
+            raise ValueError(f"The epoch indices (`epids`) should be given as a non-negative integer for each of the "
+                             f"{self.nlc} light curve(s).")
+
         # Supersampling
         # -------------
         # A number of samples and the exposure time for each light curve.
@@ -189,6 +200,44 @@ class TransitModel(object):
             raise ValueError(f"The number of exposure times ({self.exptimes.size}) should be one or "
                              f"equal to the number of light curves ({self.nlc}).")
         return True
+
+    @property
+    def nep(self) -> int:
+        """Number of epochs the light curves refer to: the largest epoch index plus one."""
+        return int(self.epids.max()) + 1
+
+    def _zero_epochs(self, t0: Union[float, ndarray, List]) -> ndarray:
+        """The zero epochs of a single parameter vector as an array with one value per epoch.
+
+        A single zero epoch is shared by all the epochs. The counterpart for a population is
+        `roadrunner.common.population_arrays`.
+        """
+        nep = self.nep
+        if isscalar(t0):
+            return full(nep, t0, dtype=float64)
+        t0 = asarray(t0, dtype=float64).ravel()
+        if t0.size == 1:
+            return full(nep, t0[0])
+        if t0.size != nep:
+            raise zero_epoch_count_error(t0.size, nep, 1)
+        return t0
+
+    def _light_curve_zero_epochs(self, t0: Union[float, ndarray, List]) -> ndarray:
+        """The zero epochs of a single parameter vector as an array with one value per light curve."""
+        if isscalar(t0):
+            return full(self.nlc, t0, dtype=float64)
+        return self._zero_epochs(t0)[self.epids]
+
+    def _population_ldc(self, ldc: Union[ndarray, List], npv: int, nldc: int = 2) -> ndarray:
+        """The limb darkening coefficients of a population as an array with a shape ``(npv, nldc * npb)``.
+
+        The kernels index the coefficients by the parameter vector without checking the bounds.
+        """
+        ldc = asarray(ldc, dtype=float64)
+        if ldc.size != npv * nldc * self.npb:
+            raise ValueError(f"The model needs {nldc} limb darkening coefficients per passband for each of the {npv} "
+                             f"parameter vector(s) and {self.npb} passband(s), got an array with a shape {ldc.shape}.")
+        return ldc.reshape((npv, -1))
 
     def __call__(self, *nargs, **kwargs):
         raise NotImplementedError

@@ -42,14 +42,14 @@
 from math import fabs
 
 from numba import njit, prange
-from numpy import pi, sqrt, arccos, abs, zeros_like, sign, sin, cos, abs, atleast_2d, zeros, atleast_1d, isnan, inf, \
+from numpy import pi, sqrt, arccos, abs, zeros_like, sign, sin, cos, abs, zeros, atleast_1d, isnan, inf, \
     nan, copysign, fmax, floor
 
 from meepmeep.backends.numba.point2d import solve2d, sep_c, bounding_box
 from meepmeep.backends.numba.utils import eclipse_time_offset
 
 from .ma_quadratic_nb import bounding_box_padding, largest_radius_ratio
-from .validity import valid_parameters
+from .validity import all_finite, finite_values, valid_orbit
 
 #: Margin added to both sides of the transit bounding box [d], on top of half the longest exposure.
 WINDOW_MARGIN = 0.025
@@ -193,16 +193,13 @@ def dfdz(z, r1, r2):
 
 @njit(parallel=True, fastmath=False)
 def uniform_model_v(t, k, t0, p, a, i, e, w, lcids, pbids, nsamples, exptimes, zsign):
-    t0, p, a, i, e, w = atleast_1d(t0), atleast_1d(p), atleast_1d(a), atleast_1d(i), atleast_1d(e), atleast_1d(w)
-    k = atleast_2d(k)
-
+    """The model for a population, with the zero epochs `t0` given as an ``(npv, nlc)`` array."""
     npv = k.shape[0]
     npt = t.size
     flux = zeros((npv, npt))
     pad = bounding_box_padding(nsamples, exptimes, WINDOW_MARGIN)
     for ipv in prange(npv):
-        if (not valid_parameters(k[ipv], t0[ipv], p[ipv], a[ipv], i[ipv], e[ipv], w[ipv])
-                or e[ipv] >= 0.96):
+        if not (valid_orbit(p[ipv], a[ipv], i[ipv], e[ipv], w[ipv]) and all_finite(k[ipv])) or e[ipv] >= 0.96:
             flux[ipv, :] = nan
             continue
 
@@ -217,13 +214,19 @@ def uniform_model_v(t, k, t0, p, a, i, e, w, lcids, pbids, nsamples, exptimes, z
         bt1 -= pad
         bt4 += pad
 
+        epoch_is_good = finite_values(t0[ipv])
         for j in range(npt):
-            epoch = floor((t[j] - t0[ipv] - et + 0.5 * p[ipv]) / p[ipv])
-            tc = t[j] - (t0[ipv] + et + epoch * p[ipv])
+            ilc = lcids[j]
+            if not epoch_is_good[ilc]:
+                flux[ipv, j] = nan
+                continue
+
+            tz = t0[ipv, ilc]
+            epoch = floor((t[j] - tz - et + 0.5 * p[ipv]) / p[ipv])
+            tc = t[j] - (tz + et + epoch * p[ipv])
             if not (bt1 <= tc <= bt4):
                 flux[ipv, j] = 1.0
             else:
-                ilc = lcids[j]
                 ipb = pbids[ilc]
 
                 if k.shape[1] == 1:
@@ -244,11 +247,12 @@ def uniform_model_v(t, k, t0, p, a, i, e, w, lcids, pbids, nsamples, exptimes, z
 
 @njit(parallel=False, fastmath=False)
 def uniform_model_s(t, k, t0, p, a, i, e, w, lcids, pbids, nsamples, exptimes, zsign):
+    """The model for a single parameter vector, with the zero epochs `t0` given as an ``(nlc,)`` array."""
     k = atleast_1d(k)
     npt = t.size
     flux = zeros(npt)
 
-    if not valid_parameters(k, t0, p, a, i, e, w):
+    if not (valid_orbit(p, a, i, e, w) and all_finite(k)):
         flux[:] = nan
         return flux
 
@@ -265,13 +269,19 @@ def uniform_model_s(t, k, t0, p, a, i, e, w, lcids, pbids, nsamples, exptimes, z
     bt1 -= pad
     bt4 += pad
 
+    epoch_is_good = finite_values(t0)
     for j in range(npt):
-        epoch = floor((t[j] - t0 - et + 0.5 * p) / p)
-        tc = t[j] - (t0 + et + epoch * p)
+        ilc = lcids[j]
+        if not epoch_is_good[ilc]:
+            flux[j] = nan
+            continue
+
+        tz = t0[ilc]
+        epoch = floor((t[j] - tz - et + 0.5 * p) / p)
+        tc = t[j] - (tz + et + epoch * p)
         if not (bt1 <= tc <= bt4):
             flux[j] = 1.0
         else:
-            ilc = lcids[j]
             ipb = pbids[ilc]
             _k = k[0] if k.size == 1 else k[ipb]
 

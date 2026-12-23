@@ -7,14 +7,16 @@
 - `AsymmetricLimbModel`, a RoadRunner-type transit model for a planet with different morning and evening limb radii.
 - `precision` argument to `QuadraticModelCL`, `UniformModelCL`, and `QPower2ModelCL`, which selects between single
   (the default) and double precision as in `RoadRunnerModelCL`.
-- Epoch-dependent transit centres in `RoadRunnerModelCL`, given with `epids` and an `(npv, nep)` `t0` as in
-  `RoadRunnerModel`.
+- Epoch-dependent transit centres in `RoadRunnerModelCL`, `UniformModel`, `QPower2Model`, `EclipseModel`,
+  `ChromosphereModel`, and `GeneralModel`, given with `epids` and an `(npv, nep)` `t0` as in `RoadRunnerModel`.
 
 ### Changed
 
 - `QuadraticModelCL`, `UniformModelCL`, and `QPower2ModelCL` use the same MeepMeep orbit as the Numba models.
-- **Breaking**: `RoadRunnerModel`, `RoadRunnerModelCL`, `OblatePlanetModel`, `AsymmetricLimbModel`, and `TSModel` raise a
-  `ValueError` if the number of zero epochs in `t0` does not match the data. A population needs `p` as an array.
+- `QuadraticModel` accepts a `t0` shared by all the epochs, and scalar parameters in a population.
+- **Breaking**: the RoadRunner-type models, `RoadRunnerModelCL`, and `GeneralModel` raise a `ValueError` if the number of
+  zero epochs in `t0` does not match the data. A population needs `p` as an array.
+- `TransitModel.set_data` raises a `ValueError` for `epids` without an index for each light curve.
 
 ### Removed
 
@@ -42,6 +44,9 @@
 - Numba models returning a light curve without a transit, or raising a `ZeroDivisionError`, for NaN or infinite
   parameters, a zero period, or an invalid orbit (`a <= 1`, `e < 0`, or `e >= 1`). They now return NaN or infinite fluxes.
 - `RoadRunnerModelCL` returning NaN for `e` given without `w`, and failing for a scalar `t0` with other parameters as arrays.
+- `QuadraticModel`, `QPower2Model`, and `GeneralModel` reading invalid limb darkening coefficients for a population given
+  only one set of them. They now raise a `ValueError`.
+- `GeneralModel` using the first transit centre for all the light curves when given several.
 - `QuadraticModelCL.evaluate_pv_ttv` failing with `tdv=True`, and using the coefficients of the first passband for all.
 - `QPower2ModelCL` giving wrong fluxes next to the last contact.
 - `BaseLPF.remove_outliers` leaving the likelihoods, baselines, and the transit indices of `TTVLPF` with the old data, which

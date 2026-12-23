@@ -143,7 +143,6 @@ The model differs from `EclipseModel` in a few other ways:
   (see :ref:`eclipse-ltt`).
 - The radius ratio is a scalar or a 1D vector with one value per parameter vector, not per passband.
   The wavelength dependence belongs to the surface brightness ratio.
-- The transit centre can differ between epochs set with the `epids` argument of `set_data`.
 
 .. autoclass:: pytransit.models.eclipse_area_model.EclipseAreaModel
     :members: evaluate

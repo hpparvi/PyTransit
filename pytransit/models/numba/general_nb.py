@@ -19,7 +19,7 @@ from numpy import any, all, sum, ndarray, zeros, array, exp, log, atleast_2d, on
 from meepmeep.backends.numba.point2d import solve2d, sep_c, bounding_box
 
 from .ma_quadratic_nb import bounding_box_padding, largest_radius_ratio
-from .validity import all_finite, valid_parameters
+from .validity import all_finite, finite_values, valid_orbit, valid_parameters
 
 #: Margin added to both sides of the transit bounding box [d], on top of half the longest exposure.
 WINDOW_MARGIN = 0.025
@@ -309,10 +309,7 @@ def general_model_v(t: ndarray, k: ndarray, t0: ndarray, p: ndarray, a: ndarray,
                     npb: int, npol: int, nldc: int,
                     anm: ndarray, avl: ndarray, ajd: ndarray, aje: ndarray):
 
-    k = atleast_2d(k)
-    t0, p, a, i, e, w = atleast_1d(t0), atleast_1d(p), atleast_1d(a), atleast_1d(i), atleast_1d(e), atleast_1d(w)
-
-    ldc = atleast_2d(ldc)
+    """The model for a population, with the zero epochs `t0` given as an ``(npv, nlc)`` array."""
     if ldc.shape[1] != nldc*npb:
         raise ValueError("The quadratic model needs two limb darkening coefficients per passband")
 
@@ -335,7 +332,7 @@ def general_model_v(t: ndarray, k: ndarray, t0: ndarray, p: ndarray, a: ndarray,
 
         fpv = zeros((flux.shape[1], flux.shape[2]))
 
-        if not (valid_parameters(k[ipv], t0[ipv], p[ipv], a[ipv], i[ipv], e[ipv], w[ipv]) and all_finite(ldc[ipv])):
+        if not (valid_orbit(p[ipv], a[ipv], i[ipv], e[ipv], w[ipv]) and all_finite(k[ipv]) and all_finite(ldc[ipv])):
             flux[ipv, :, :] = inf
             continue
 
@@ -344,6 +341,7 @@ def general_model_v(t: ndarray, k: ndarray, t0: ndarray, p: ndarray, a: ndarray,
         bt1 -= pad
         bt4 += pad
 
+        epoch_is_good = finite_values(t0[ipv])
         for ilc in range(nlcs):
             ipb = pbids[ilc]
 
@@ -358,11 +356,14 @@ def general_model_v(t: ndarray, k: ndarray, t0: ndarray, p: ndarray, a: ndarray,
                 lldc = ldc[ipv, :].reshape((npb, nldc))
 
             msk = lcids == ilc
+            if not epoch_is_good[ilc]:
+                fpv[:, msk] = inf
+                continue
 
             tlc = t[msk]
             for isample in range(1, nsamples[ilc] + 1):
                 time_offset = exptimes[ilc] * ((isample - 0.5) / nsamples[ilc] - 0.5)
-                z = transit_separations(tlc + time_offset, t0[ipv], p[ipv], c, bt1, bt4)
+                z = transit_separations(tlc + time_offset, t0[ipv, ilc], p[ipv], c, bt1, bt4)
                 fpv[:, msk] += general_model_vz(z, _k, lldc, npol, nldc, npc, anm, avl, ajd, aje)
             fpv[:, msk] /= nsamples[ilc]
         flux[ipv, :, :] = fpv
@@ -372,7 +373,7 @@ def general_model_v(t: ndarray, k: ndarray, t0: ndarray, p: ndarray, a: ndarray,
 
 
 @njit(parallel=True, fastmath=False)
-def general_model_s(t: ndarray, k: ndarray, t0: float, p: float, a: float, i: float, e: float, w: float, ldc: ndarray,
+def general_model_s(t: ndarray, k: ndarray, t0: ndarray, p: float, a: float, i: float, e: float, w: float, ldc: ndarray,
                     mode: int, lcids: ndarray, pbids: ndarray, nsamples: ndarray, exptimes: ndarray,
                     npb: int, npol: int, nldc: int,
                     anm: ndarray, avl: ndarray, ajd: ndarray, aje: ndarray):
@@ -384,8 +385,8 @@ def general_model_s(t: ndarray, k: ndarray, t0: float, p: float, a: float, i: fl
         Mid-exposure times
     k: ndarray
         Planet-star radius ratio(s)
-    t0: float
-        Zero epoch
+    t0: ndarray
+        Zero epoch for each light curve
     p: float
         Orbital period
     a: float
@@ -443,7 +444,7 @@ def general_model_s(t: ndarray, k: ndarray, t0: float, p: float, a: float, i: fl
     ulcs = unique(lcids)
     nlcs = ulcs.size
 
-    if not (valid_parameters(k, t0, p, a, i, e, w) and all_finite(ldc)):
+    if not (valid_orbit(p, a, i, e, w) and all_finite(k) and all_finite(ldc)):
         flux[:, :] = inf
         return flux
 
@@ -453,6 +454,7 @@ def general_model_s(t: ndarray, k: ndarray, t0: float, p: float, a: float, i: fl
     bt1 -= pad
     bt4 += pad
 
+    epoch_is_good = finite_values(t0)
     for ilc in prange(nlcs):
         ipb = pbids[ilc]
 
@@ -467,26 +469,17 @@ def general_model_s(t: ndarray, k: ndarray, t0: float, p: float, a: float, i: fl
             lldc = ldc.reshape((npb, nldc))
 
         msk = lcids == ilc
+        if not epoch_is_good[ilc]:
+            flux[:, msk] = inf
+            continue
 
         tlc = t[msk]
         for isample in range(1, nsamples[ilc] + 1):
             time_offset = exptimes[ilc] * ((isample - 0.5) / nsamples[ilc] - 0.5)
-            z = transit_separations(tlc + time_offset, t0, p, c, bt1, bt4)
+            z = transit_separations(tlc + time_offset, t0[ilc], p, c, bt1, bt4)
             flux[:, msk] += general_model_vz(z, _k, lldc, npol, nldc, npc, anm, avl, ajd, aje)
         flux[:, msk] /= nsamples[ilc]
     return flux
-
-@njit(parallel=True, fastmath=False)
-def general_model_pv(t: ndarray, pvp: ndarray, ldc: ndarray,
-                    mode: int, lcids: ndarray, pbids: ndarray, nsamples: ndarray, exptimes: ndarray,
-                    npb: int, npol: int, nldc: int,
-                    anm: ndarray, avl: ndarray, ajd: ndarray, aje: ndarray):
-
-    pvp = atleast_2d(pvp)
-    nk = pvp.shape[1] - 6
-    return general_model_v(t, pvp[:,:nk], t0=pvp[:,nk], p=pvp[:,nk+1], a=pvp[:,nk+2], i=pvp[:,nk+3], e=pvp[:,nk+4], w=pvp[:,nk+5],
-                        ldc=ldc, mode=mode, lcids=lcids, pbids=pbids, nsamples=nsamples, exptimes=exptimes,
-                        npb=npb, npol=npol, nldc=nldc, anm=anm, avl=avl, ajd=ajd, aje=aje)
 
 
 @njit(parallel=True, fastmath=True)

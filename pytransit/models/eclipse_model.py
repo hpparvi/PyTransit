@@ -18,10 +18,11 @@ from typing import Union, Optional
 
 from meepmeep.backends.numba.newton import eclipse_light_travel_time
 from numba import njit
-from numpy import ndarray, squeeze, zeros, asarray, ones, any as npany
+from numpy import ndarray, squeeze, zeros, asarray, atleast_1d, isscalar, ones, any as npany
 from .numba.ma_uniform_nb import uniform_model_v, uniform_model_s
 from .numba.validity import valid_orbit
 from ._deprecation import deprecated_evaluation_method
+from .roadrunner.common import population_arrays, radius_ratio_array
 from .transitmodel import TransitModel
 
 __all__ = ['EclipseModel']
@@ -92,7 +93,10 @@ class EclipseModel(TransitModel):
         k
             Radius ratio(s) either as a single float, 1D vector, or 2D array.
         t0
-            Transit center(s) as a float or a 1D vector.
+            Transit center(s) as a float, a 1D vector, or a 2D ``(npv, nep)`` array with one column per
+            epoch index given in `set_data`. A float is shared by all the epochs, as is a 1D vector with
+            one value per parameter vector. For a single parameter vector, a 1D vector gives the transit
+            center for each epoch.
         p
             Orbital period(s) as a float or a 1D vector.
         a
@@ -126,16 +130,14 @@ class EclipseModel(TransitModel):
         Transit model
         """
 
-        k = asarray(k)
-        t0 = asarray(t0, dtype='d')
+        e = 0.0 if e is None else e
+        w = 0.0 if w is None else w
 
         # Scalar parameters branch
         # ------------------------
-        if t0.ndim == 0:
-            t0 = float(t0)
-            e = 0. if e is None else e
-            w = 0. if w is None else w
-
+        if isscalar(p):
+            k = asarray(k)
+            t0 = self._light_curve_zero_epochs(t0)
             rstar = float(squeeze(rstar))
             if rstar != 0.0 and valid_orbit(p, a, i, e, w):
                 t0 = t0 + eclipse_light_travel_time(p, a, i, e, w, rstar)
@@ -146,18 +148,14 @@ class EclipseModel(TransitModel):
         # Parameter population branch
         # ---------------------------
         else:
-            npv = t0.size
-            e = zeros(npv) if e is None else e
-            w = zeros(npv) if w is None else w
+            npv = atleast_1d(p).size
+            k = radius_ratio_array(k, npv)
+            t0, p, a, i, e, w = population_arrays(t0, p, a, i, e, w, nep=self.nep)
 
             if npany(asarray(rstar) != 0.0):
-                bc = lambda v: asarray(v, dtype='d') * ones(npv)
-                t0 = t0 + _eclipse_light_travel_times(bc(p), bc(a), bc(i), bc(e), bc(w), bc(rstar))
+                t0 = t0 + _eclipse_light_travel_times(p, a, i, e, w, asarray(rstar, dtype='d') * ones(npv))[:, None]
 
-            if k.ndim == 1:
-                k = k.reshape((k.size,1))
-
-            flux = uniform_model_v(self.time, k, t0, p, a, i, e, w, self.lcids, self.pbids, self.nsamples, self.exptimes,
+            flux = uniform_model_v(self.time, k, t0[:, self.epids], p, a, i, e, w, self.lcids, self.pbids, self.nsamples, self.exptimes,
                                    zsign=-1.0)
 
         if fr is not None:
@@ -236,7 +234,8 @@ class EclipseModel(TransitModel):
             raise ValueError("Need to set the data before calling the transit model.")
 
         k = asarray(k)
-        flux = uniform_model_s(self.time, k, t0, p, a, i, e, w, self.lcids, self.pbids, self.nsamples, self.exptimes, zsign=-1.0)
+        flux = uniform_model_s(self.time, k, self._light_curve_zero_epochs(t0), p, a, i, e, w, self.lcids, self.pbids,
+                               self.nsamples, self.exptimes, zsign=-1.0)
         if fr is not None:
             flux = 1.0 + (flux - 1.0) * fr
         return squeeze(flux)

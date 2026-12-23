@@ -47,13 +47,13 @@
 This module implements the qpower2 transit model by Maxted & Gill (A&A, 622, A33, 2019).
 """
 
-from numpy import any, sqrt, pi, arccos, ones_like, atleast_2d, zeros, atleast_1d, nan, copysign, fmax, floor, full
+from numpy import any, sqrt, pi, arccos, ones_like, zeros, atleast_1d, nan, copysign, fmax, floor, full
 from numba import njit, prange
 
 from meepmeep.backends.numba.point2d import solve2d, sep_c, bounding_box
 
 from .ma_quadratic_nb import bounding_box_padding, largest_radius_ratio
-from .validity import all_finite, valid_parameters
+from .validity import all_finite, finite_values, valid_orbit
 
 #: Margin added to both sides of the transit bounding box [d], on top of half the longest exposure.
 WINDOW_MARGIN = 0.025
@@ -110,15 +110,13 @@ def qpower2_z_s(z, k, u):
 
 @njit(parallel=True, fastmath=True)
 def qpower2_model_v(t, k, ldc, t0, p, a, i, e, w, lcids, pbids, nsamples, exptimes):
-    t0, p, a, i, e, w = atleast_1d(t0), atleast_1d(p), atleast_1d(a), atleast_1d(i), atleast_1d(e), atleast_1d(w)
-    k = atleast_2d(k)
-    ldc = atleast_2d(ldc)
+    """The model for a population, with the zero epochs `t0` given as an ``(npv, nlc)`` array."""
     npv = k.shape[0]
     npt = t.size
     flux = zeros((npv, npt))
     pad = bounding_box_padding(nsamples, exptimes, WINDOW_MARGIN)
     for ipv in prange(npv):
-        if not (valid_parameters(k[ipv], t0[ipv], p[ipv], a[ipv], i[ipv], e[ipv], w[ipv]) and all_finite(ldc[ipv])):
+        if not (valid_orbit(p[ipv], a[ipv], i[ipv], e[ipv], w[ipv]) and all_finite(k[ipv]) and all_finite(ldc[ipv])):
             flux[ipv, :] = nan
             continue
 
@@ -127,13 +125,19 @@ def qpower2_model_v(t, k, ldc, t0, p, a, i, e, w, lcids, pbids, nsamples, exptim
         bt1 -= pad
         bt4 += pad
 
+        epoch_is_good = finite_values(t0[ipv])
         for j in range(npt):
-            epoch = floor((t[j] - t0[ipv] + 0.5 * p[ipv]) / p[ipv])
-            tc = t[j] - (t0[ipv] + epoch * p[ipv])
+            ilc = lcids[j]
+            if not epoch_is_good[ilc]:
+                flux[ipv, j] = nan
+                continue
+
+            tz = t0[ipv, ilc]
+            epoch = floor((t[j] - tz + 0.5 * p[ipv]) / p[ipv])
+            tc = t[j] - (tz + epoch * p[ipv])
             if not (bt1 <= tc <= bt4):
                 flux[ipv, j] = 1.0
             else:
-                ilc = lcids[j]
                 ipb = pbids[ilc]
 
                 if k.shape[1] == 1:
@@ -154,11 +158,12 @@ def qpower2_model_v(t, k, ldc, t0, p, a, i, e, w, lcids, pbids, nsamples, exptim
 
 @njit(parallel=False, fastmath=True)
 def qpower2_model_s(t, k, ldc, t0, p, a, i, e, w, lcids, pbids, nsamples, exptimes):
+    """The model for a single parameter vector, with the zero epochs `t0` given as an ``(nlc,)`` array."""
     k = atleast_1d(k)
     ldc = atleast_1d(ldc)
     npt = t.size
 
-    if not (valid_parameters(k, t0, p, a, i, e, w) and all_finite(ldc)):
+    if not (valid_orbit(p, a, i, e, w) and all_finite(k) and all_finite(ldc)):
         return full(npt, nan)
 
     pad = bounding_box_padding(nsamples, exptimes, WINDOW_MARGIN)
@@ -168,13 +173,19 @@ def qpower2_model_s(t, k, ldc, t0, p, a, i, e, w, lcids, pbids, nsamples, exptim
     bt4 += pad
 
     flux = zeros(npt)
+    epoch_is_good = finite_values(t0)
     for j in range(npt):
-        epoch = floor((t[j] - t0 + 0.5 * p) / p)
-        tc = t[j] - (t0 + epoch * p)
+        ilc = lcids[j]
+        if not epoch_is_good[ilc]:
+            flux[j] = nan
+            continue
+
+        tz = t0[ilc]
+        epoch = floor((t[j] - tz + 0.5 * p) / p)
+        tc = t[j] - (tz + epoch * p)
         if not (bt1 <= tc <= bt4):
             flux[j] = 1.0
         else:
-            ilc = lcids[j]
             ipb = pbids[ilc]
             _k = k[0] if k.size == 1 else k[ipb]
 

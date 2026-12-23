@@ -6,6 +6,8 @@ from numpy import (sqrt, sin, cos, arctan2, pi, nan, zeros, floor, arccos, linsp
 from numpy.polynomial import Polynomial
 from scipy.special import roots_jacobi, roots_legendre
 
+from ..transitmodel import zero_epoch_count_error
+
 
 @njit
 def tsort(r1, r2, b):
@@ -351,9 +353,7 @@ def population_arrays(t0, p, a, i, e, w, epochs: bool = True, npv: Optional[int]
     if t0.shape[1] == 1 and nep > 1:
         t0 = broadcast_to(t0, (npv, nep)).copy()
     elif t0.shape[1] != nep:
-        raise ValueError(f"The light curves refer to {nep} epoch(s), but t0 has {t0.shape[1]} zero epochs for each of the "
-                         f"{npv} parameter vector(s). Give the epoch index of each light curve to `set_data` as `epids` to "
-                         f"use several zero epochs, or give the period as an array to evaluate a population.")
+        raise zero_epoch_count_error(t0.shape[1], nep, npv)
     return t0, p, a, i, e, w
 
 

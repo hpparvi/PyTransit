@@ -229,11 +229,6 @@ class RoadRunnerModel(TransitModel):
         # bound into it, when both are Numba-compiled; None otherwise.
         self._ld_evaluator = None if self.ldmmean is None else ld_evaluator(self.ldmodel, self.ldmmean)
 
-    @property
-    def nep(self) -> int:
-        """Number of epochs the light curves refer to: the largest epoch index plus one."""
-        return int(self.epids.max()) + 1
-
     def init_integration(self, nq: int, ng: int) -> None:
         """Set the quadrature resolution and the mean intensity table size.
 
