@@ -53,6 +53,10 @@ class LinearModelBaseline:
         self.init_data(lcids)
         self.init_parameters()
 
+    def _init_data(self):
+        """Update the quantities derived from the data. Called when the data of the LPF change."""
+        self.init_data(self.lcids)
+
     def init_data(self, lcids = None):
         self.lcids = lcids if lcids is not None else unique(self.lpf.lcids)
         self.nlc = self.lcids.size

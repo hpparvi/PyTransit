@@ -48,10 +48,6 @@ class TESSCLTTVLPF(LegendreBaseline, OCLTTVLPF):
                          pbids=zeros(lc.nt, 'int'), nsamples=nsamples, exptimes=[0.00139],
                          cl_ctx=ctx, cl_queue=queue)
 
-    def _init_data(self, *args, **kwargs):
-        super()._init_data(*args, **kwargs)
-        self._init_baseline_times()
-
     def _init_lnlikelihood(self):
         # The baseline is calculated on the host, so the likelihood needs to be as well.
         self._add_lnlikelihood_model(WNLogLikelihood(self))

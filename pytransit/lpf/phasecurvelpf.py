@@ -65,6 +65,10 @@ class PhaseCurveLPF(BaseLPF):
         for i in range(self.npb):
             self.pbmasks.append(pbis == i)
 
+        # The eclipse model is created after the data are set for the first time.
+        if hasattr(self, 'em'):
+            self.em.set_data(self.timea - self._tref, self.lcids, self.pbids, self.nsamples, self.exptimes)
+
     def _post_initialisation(self):
         self.tm = QuadraticModel(interpolate=False)
         self.em = EclipseModel()

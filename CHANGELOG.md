@@ -39,7 +39,10 @@
   parameters, a zero period, or an invalid orbit (`a <= 1`, `e < 0`, or `e >= 1`). They now return NaN or infinite fluxes.
 - `QuadraticModelCL.evaluate_pv_ttv` failing with `tdv=True`, and using the coefficients of the first passband for all.
 - `QPower2ModelCL` giving wrong fluxes next to the last contact.
-- `BaseLPF.remove_outliers` leaving the white noise likelihood with the old data, which gave invalid likelihoods.
+- `BaseLPF.remove_outliers` leaving the likelihoods, baselines, and the transit indices of `TTVLPF` with the old data, which
+  gave invalid likelihoods or an exception.
+- `BaseLPF.remove_transits` raising a `TypeError`. It also creates the likelihood and baseline models again, keeps the
+  priors where possible, and raises a `ValueError` if a passband would be left without data.
 - `OCLBaseLPF`, `OCLTTVLPF`, and `TESSCLTTVLPF`, which could not be evaluated. `OCLTTVLPF.transit_model` now returns the
   fluxes with a shape `(npv, npt)`, as the other LPFs do.
 - `LegendreBaseline` writing past the end of its work array.

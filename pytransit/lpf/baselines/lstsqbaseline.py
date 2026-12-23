@@ -119,6 +119,8 @@ class LSTSQBaseline:
         """Build the per-light-curve design matrices and their pseudoinverses."""
         self.lcids = lcids if lcids is not None else unique(self.lpf.lcids)
         self.nlc = self.lcids.size
+        self._bl = None
+        self._lcslices = self.lpf.lcslices
         self.slices = [self.lpf.lcslices[lcid] for lcid in self.lcids]
 
         self.covs = []
@@ -141,6 +143,15 @@ class LSTSQBaseline:
         self.mask = zeros(self.lpf.lcids.size, bool)
         for sl in self.slices:
             self.mask[sl] = 1
+
+    def _update_data(self) -> None:
+        """Rebuild the design matrices if the data of the LPF have changed.
+
+        The LPF cannot do this because the baseline is not registered with it. It creates a new list of light curve
+        slices every time its data are set.
+        """
+        if self._lcslices is not self.lpf.lcslices:
+            self.init_data(self.lcids)
 
     @staticmethod
     def _check_conditioning(x: ndarray, lcid: int, limit: float = 1e10) -> None:
@@ -193,6 +204,7 @@ class LSTSQBaseline:
         """
         fmod = asarray(fmod, 'd')
         fm = atleast_2d(fmod)
+        self._update_data()
         of = self._observed_flux(oflux)
         cs = [self._fit(fm, of, i) for i in range(self.nlc)]
         return cs if fmod.ndim > 1 else [c[0] for c in cs]
@@ -223,6 +235,7 @@ class LSTSQBaseline:
         """
         fmod = asarray(fmod, 'd')
         fm = atleast_2d(fmod)
+        self._update_data()
         of = self._observed_flux(oflux)
         bl = self._baseline_array(fm.shape[0])
 

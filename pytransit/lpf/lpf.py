@@ -317,13 +317,30 @@ class BaseLPF(LogPosteriorFunction):
             #self.covstart = concatenate([[0], self.covsize.cumsum()[:-1]])
             #self.cova = concatenate(self.covariates)
 
-        self._update_lnlikelihood_data()
+        self._update_model_data()
 
-    def _update_lnlikelihood_data(self):
-        """Update the data in the likelihood models that keep a copy of it. There are none when the LPF is initialised."""
-        for lnlikelihood in self._lnlikelihood_models:
-            if hasattr(lnlikelihood, '_init_data'):
-                lnlikelihood._init_data()
+    def _update_model_data(self):
+        """Update the likelihood and baseline models that keep something derived from the data.
+
+        There are no models yet when the data are first set.
+        """
+        for model in self._lnlikelihood_models + self._baseline_models:
+            if hasattr(model, '_init_data'):
+                model._init_data()
+
+    def _select_light_curves(self, keep: ndarray) -> None:
+        """Select the light curves to keep from the attributes that are not set by `_init_data`.
+
+        A class with its own attributes with one value per light curve should override this.
+
+        Parameters
+        ----------
+        keep
+            A boolean array with one value per light curve.
+        """
+        for name in ('ins', 'piis'):
+            if hasattr(self, name):
+                setattr(self, name, [v for v, k in zip(getattr(self, name), keep) if k])
 
     def _add_lnlikelihood_model(self, lnl):
         self._lnlikelihood_models.append(lnl)
@@ -578,14 +595,58 @@ class BaseLPF(LogPosteriorFunction):
         self._init_data(times=times, fluxes=fluxes, covariates=covariates, pbids=self.pbids,
                         errors=(errors if self.errors is not None else None), wnids=self.noise_ids,
                         nsamples=self.nsamples, exptimes=self.exptimes)
+        self._post_data_init_hook()
 
-    def remove_transits(self, tids):
-        m = ones(len(self.times), bool)
-        m[tids] = False
-        self._init_data(self.times[m], self.fluxes[m], self.pbids[m],
-                        self.covariates[m] if self.covariates is not None else None,
-                        self.errors[m], self.noise_ids[m], self.nsamples[m], self.exptimes[m])
+    def remove_transits(self, tids: Union[int, Sequence[int]]) -> None:
+        """Remove light curves from the data.
+
+        The parameters, the likelihood models, and the baseline models are created again for the remaining light
+        curves, as they are when the log posterior function is created. The priors are kept, except in a parameter
+        block that changes with the light curves, such as the transit centres of a TTV model or the baseline
+        coefficients. The optimiser and the sampler are discarded, because the parameter vector can change.
+
+        Parameters
+        ----------
+        tids
+            Index or indices of the light curves to remove.
+
+        Raises
+        ------
+        ValueError
+            If a passband would be left without any light curves.
+        """
+        keep = ones(self.nlc, bool)
+        keep[tids] = False
+        if unique(self.pbids[keep]).size < unique(self.pbids).size:
+            raise ValueError("Cannot remove all the light curves of a passband.")
+
+        def select(values):
+            return None if values is None else [v for v, k in zip(values, keep) if k]
+
+        old_blocks = {block.name: self.ps[block.slice] for block in self.ps.blocks}
+        self._lnlikelihood_models = []
+        self._baseline_models = []
+        self.de = None
+        self.sampler = None
+        self._old_de_population = None
+        self._old_de_fitness = None
+
+        self._select_light_curves(keep)
+        self._init_data(times=select(self.times), fluxes=select(self.fluxes), pbids=self.pbids[keep],
+                        covariates=select(self.covariates), errors=select(self.errors),
+                        wnids=unique(self.noise_ids[keep], return_inverse=True)[1],
+                        nsamples=self.nsamples[keep], exptimes=self.exptimes[keep])
+        self._post_data_init_hook()
         self._init_parameters()
+        self._init_lnlikelihood()
+        self._init_baseline()
+        self._post_initialisation()
+
+        for block in self.ps.blocks:
+            old, new = old_blocks.get(block.name, []), self.ps[block.slice]
+            if [p.name for p in old] == [p.name for p in new]:
+                for po, pn in zip(old, new):
+                    pn.prior = po.prior
 
     def posterior_samples(self, burn: int = 0, thin: int = 1, derived_parameters: bool = True, arviz: bool = False):
         if not arviz:

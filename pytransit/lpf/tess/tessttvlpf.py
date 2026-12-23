@@ -49,6 +49,6 @@ class TESSTTVLPF(TESSLPF):
         radius_ratio = sqrt(pv[:, self._sl_k2])
         return self.tm.evaluate(radius_ratio, ldc, zero_epoch, period, smaxis, inclination)
 
-    def _post_initialisation(self):
-        super()._post_initialisation()
+    def _post_data_init_hook(self):
+        super()._post_data_init_hook()
         self.tm.epids = arange(self.nlc)

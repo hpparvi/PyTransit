@@ -49,16 +49,15 @@ class LegendreBaseline:
         self.nlc = 0
         self.ps = None
 
-    def _init_baseline_times(self):
-        """Scale the times for the polynomials. Needs to be called when the data change."""
+    def _init_data(self, *args, **kwargs):
+        super()._init_data(*args, **kwargs)
+        # The times are scaled for the polynomials.
         self._baseline_times = [(t - t.mean()) / ptp(t) for t in self.times]
         self._baseline_timea = concatenate(self._baseline_times)
 
     def _init_p_baseline(self):
         """Baseline parameter initialisation.
         """
-
-        self._init_baseline_times()
 
         if isinstance(self.nlegendre, int):
             self.nlegendre = full(self.nlc, self.nlegendre)
@@ -76,6 +75,10 @@ class LegendreBaseline:
         self._sl_bl = self.ps.blocks[-1].slice
         self._start_bl = self.ps.blocks[-1].start
         self._bl_coeff_start = c_[[0], [self.nlegendre[:-1]+1]].cumsum()
+
+    def _select_light_curves(self, keep):
+        super()._select_light_curves(keep)
+        self.nlegendre = self.nlegendre[keep]
 
     def baseline(self, pvp):
         """Multiplicative baseline"""

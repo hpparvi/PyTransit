@@ -52,19 +52,23 @@ class LogisticLogLikelihood:
         self.global_noise_ids = noise_ids if noise_ids is not None else unique(lpf.noise_ids)
         self.mapping = {g:l for g,l in zip(self.global_noise_ids, arange(self.global_noise_ids.size))}
 
+        self._init_data()
+
+        if self.free:
+            self.init_parameters()
+
+    def _init_data(self):
+        """Copy the data from the LPF. Needs to be called when the data of the LPF change."""
         slices, lnids = [], []
-        for nid, sl in zip(lpf.noise_ids, lpf.lcslices):
+        for nid, sl in zip(self.lpf.noise_ids, self.lpf.lcslices):
             if nid in self.global_noise_ids:
                 slices.append([sl.start, sl.stop])
                 lnids.append(self.mapping[nid])
         self.lcslices = array(slices)
         self.local_pv_noise_ids = array(lnids)
 
-        self.times = lpf.timea
-        self.fluxes = lpf.ofluxa
-
-        if self.free:
-            self.init_parameters()
+        self.times = self.lpf.timea
+        self.fluxes = self.lpf.ofluxa
 
     def init_parameters(self):
         name = self.name

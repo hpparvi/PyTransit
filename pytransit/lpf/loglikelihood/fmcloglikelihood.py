@@ -32,8 +32,11 @@ class FrozenMultiCeleriteLogLikelihood:
         if lpf.lcids is None:
             raise ValueError('The LPF data needs to be initialised before initialising CeleriteLogLikelihood.')
         self.lcids = lcids if lcids is not None else arange(lpf.nlc)
-        self.gps = []
+        self._init_data()
 
+    def _init_data(self):
+        """Learn the GPs from the data. Needs to be called when the data of the LPF change."""
+        self.gps = []
         self.learn_gps()
 
     def learn_gps(self):

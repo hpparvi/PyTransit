@@ -42,6 +42,15 @@ class CeleriteLogLikelihood:
             raise ValueError('The LPF data needs to be initialised before initialising CeleriteLogLikelihood.')
         self.noise_ids = noise_ids if noise_ids is not None else unique(lpf.noise_ids)
 
+        self.gp = GP(Matern32Term(0, 0))
+        self._init_data()
+
+        if self.free:
+            self.init_parameters()
+
+    def _init_data(self):
+        """Copy the data from the LPF. Needs to be called when the data of the LPF change."""
+        lpf = self.lpf
         self.mask = m = zeros(lpf.lcids.size, bool)
         for lcid,nid in enumerate(lpf.noise_ids):
             if nid in self.noise_ids:
@@ -54,11 +63,8 @@ class CeleriteLogLikelihood:
             self.times = lpf.timea[m]
             self.fluxes = lpf.ofluxa[m]
 
-        self.gp = GP(Matern32Term(0, 0))
-
-        if self.free:
-            self.init_parameters()
-        else:
+        # The covariance matrix depends on the times. With free hyperparameters it is computed for each evaluation.
+        if not self.free:
             self.compute_gp(None, force=True, hps=self.hps)
 
     def init_parameters(self):

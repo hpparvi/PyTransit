@@ -52,20 +52,24 @@ class MultiCeleriteLogLikelihood:
         if lpf.lcids is None:
             raise ValueError('The LPF data needs to be initialised before initialising CeleriteLogLikelihood.')
         self.lcids = lcids if lcids is not None else unique(lpf.lcids)
-        self.lcslices = [lpf.lcslices[i] for i in self.lcids]
-        self.nlc = len(self.lcslices)
-
-        self.times, self.fluxes, self.wns = [], [], []
-        for i in self.lcids:
-            self.times.append(lpf.times[i])
-            self.fluxes.append(lpf.fluxes[i])
-            self.wns.append(diff(lpf.fluxes[i]).std()/sqrt(2))
-
+        self.nlc = len(self.lcids)
         self.gps = [GP(Matern32Term(0, 0)) for i in range(self.nlc)]
+        self._init_data()
 
         if self.free:
             self.init_parameters()
-        else:
+
+    def _init_data(self):
+        """Copy the data from the LPF. Needs to be called when the data of the LPF change."""
+        self.lcslices = [self.lpf.lcslices[i] for i in self.lcids]
+        self.times, self.fluxes, self.wns = [], [], []
+        for i in self.lcids:
+            self.times.append(self.lpf.times[i])
+            self.fluxes.append(self.lpf.fluxes[i])
+            self.wns.append(diff(self.lpf.fluxes[i]).std()/sqrt(2))
+
+        # The covariance matrix depends on the times. With free hyperparameters it is computed for each evaluation.
+        if not self.free:
             self.compute_gp(None, force=True, hps=self.hps)
 
     def init_parameters(self):
