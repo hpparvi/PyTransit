@@ -21,7 +21,7 @@ from math import sqrt
 
 import pytest
 from astropy.utils.exceptions import AstropyDeprecationWarning
-from numpy import pi, linspace, array, isfinite, arccos
+from numpy import pi, linspace, array, isfinite, arccos, zeros, ones, concatenate
 from scipy.integrate import quad
 
 from pytransit import GravityDarkenedModel
@@ -117,3 +117,48 @@ def test_misaligned_transit_over_a_flattened_star_matches_brute_force():
     tm.set_data(linspace(-0.13, 0.13, 300))
     args = (0.1, 0.3, 0.6, 8500.0, 0.0, 0.22, [0.3, 0.2], 0.0, 3.0, 6.0, arccos(0.3 / 6.0), 0.5 * pi)
     assert abs(tm.evaluate(*args) - tm.evaluate_brute(*args, res=800)).max() < 6e-5
+
+
+def _two_passband_model(times):
+    """Two identical passbands, with the light curve evaluated once for each."""
+    n = times.size
+    filters = [BoxcarFilter('a', 600, 1000), BoxcarFilter('b', 600, 1000)]
+    tm = GravityDarkenedModel(filters=filters, model='blackbody', tmin=6000, tmax=9000)
+    tm.set_data(concatenate([times, times]), lcids=concatenate([zeros(n, int), ones(n, int)]), pbids=[0, 1])
+    return tm
+
+
+@pytest.mark.parametrize('ldc', [[0.2, 0.1, 0.2, 0.1], [[0.2, 0.1], [0.2, 0.1]]], ids=['1d', '2d'])
+def test_identical_passbands_give_identical_light_curves(model, ldc):
+    """The limb darkening coefficients are two per passband, also when given as a 1D array."""
+    n = TIMES.size
+    flux = _two_passband_model(TIMES).evaluate(k=[0.1, 0.1], ldc=ldc, **PV)
+    reference = model.evaluate(k=0.1, ldc=[0.2, 0.1], **PV)
+    assert (flux[:n] == reference).all()
+    assert (flux[n:] == reference).all()
+
+
+def test_passbands_with_different_radius_ratios_match_single_passband_models(model):
+    """Each passband must use its own radius ratio for the stellar intensity behind the planet.
+
+    The transit of the larger planet lies inside the transit bounding box of the smaller one
+    with this geometry, so the light curves can be compared point by point.
+    """
+    n = TIMES.size
+    ks = [0.05, 0.25]
+    flux = _two_passband_model(TIMES).evaluate(k=ks, ldc=[0.2, 0.1, 0.2, 0.1], **PV)
+    for ipb, k in enumerate(ks):
+        reference = model.evaluate(k=k, ldc=[0.2, 0.1], **PV)
+        assert abs(flux[ipb * n:(ipb + 1) * n] - reference).max() < 1e-12
+
+
+def test_brute_force_model_uses_the_passband_radius_ratios_and_coefficients():
+    """`evaluate_brute`, the reference for the fast model, must follow the same per-passband conventions."""
+    times = linspace(-0.09, 0.09, 31)
+    n = times.size
+    ks = [0.05, 0.25]
+    flux = _two_passband_model(times).evaluate_brute(k=ks, ldc=[0.2, 0.1, 0.3, 0.2], res=150, **PV)
+    tm = GravityDarkenedModel(filters=BoxcarFilter('b', 600, 1000), model='blackbody', tmin=6000, tmax=9000)
+    tm.set_data(times)
+    for ipb, (k, ldc) in enumerate(zip(ks, ([0.2, 0.1], [0.3, 0.2]))):
+        assert (flux[ipb * n:(ipb + 1) * n] == tm.evaluate_brute(k=k, ldc=ldc, res=150, **PV)).all()
