@@ -73,7 +73,7 @@ def rr_precompute_pv(k: ndarray, p: float, a: float, i: float, e: float, w: floa
     # -----------------------------#
     # Calculate the bounding boxes #
     # -----------------------------#
-    bt1, bt4 = bounding_box(k[0], xyc)
+    bt1, bt4 = bounding_box(k.max(), xyc)
     for ilc in range(exptimes.size):
         bbs[ilc, 0] = bt1 - (0.003 + exptimes[ilc])
         bbs[ilc, 1] = bt4 + (0.003 + exptimes[ilc])

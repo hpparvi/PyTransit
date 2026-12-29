@@ -18,7 +18,7 @@ from math import cos, sin, sqrt
 
 import pytest
 
-from numpy import pi, linspace, zeros, array, abs, isfinite, nanmin
+from numpy import pi, linspace, zeros, ones, array, abs, isfinite, nanmin, concatenate
 from scipy.integrate import quad
 
 from meepmeep.backends.numba.point2d import solve2d, pos_c
@@ -107,6 +107,19 @@ class TestOblatePlanetModel:
         assert abs(ft - fx).max() < 1e-5
         n = self.time.size // 2
         assert nanmin(fx[n:]) < nanmin(fx[:n])  # the larger radius ratio must give a deeper transit
+
+    @pytest.mark.parametrize('exact_areas', [False, True])
+    def test_bounding_box_covers_the_largest_radius_ratio(self, exact_areas):
+        """A later passband with a larger radius ratio must not have its ingress and egress clipped."""
+        times = linspace(-0.1, 0.1, 2001)
+        n = times.size
+        pv = dict(f=0.3, alpha=0.7, t0=0.0, p=3.5, a=10.0, i=0.5 * pi, exact_areas=exact_areas)
+        tm = OblatePlanetModel()
+        tm.set_data(concatenate([times, times]), lcids=concatenate([zeros(n, int), ones(n, int)]), pbids=[0, 1])
+        flux = tm.evaluate(k=array([0.05, 0.25]), ldc=[0.4, 0.3, 0.4, 0.3], **pv)
+        t1 = OblatePlanetModel()
+        t1.set_data(times)
+        assert abs(flux[n:] - t1.evaluate(k=0.25, ldc=[0.4, 0.3], **pv)).max() < 1e-10
 
 
 class TestOblatePlanetModelAccuracy:
