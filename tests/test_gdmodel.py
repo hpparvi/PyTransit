@@ -137,3 +137,28 @@ def test_identical_passbands_give_identical_light_curves(model, ldc):
     assert (flux[:n] == reference).all()
     assert (flux[n:] == reference).all()
 
+
+def test_passbands_with_different_radius_ratios_match_single_passband_models(model):
+    """Each passband must use its own radius ratio for the stellar intensity behind the planet.
+
+    The transit of the larger planet lies inside the transit bounding box of the smaller one
+    with this geometry, so the light curves can be compared point by point.
+    """
+    n = TIMES.size
+    ks = [0.05, 0.25]
+    flux = _two_passband_model(TIMES).evaluate(k=ks, ldc=[0.2, 0.1, 0.2, 0.1], **PV)
+    for ipb, k in enumerate(ks):
+        reference = model.evaluate(k=k, ldc=[0.2, 0.1], **PV)
+        assert abs(flux[ipb * n:(ipb + 1) * n] - reference).max() < 1e-12
+
+
+def test_brute_force_model_uses_the_passband_radius_ratios_and_coefficients():
+    """`evaluate_brute`, the reference for the fast model, must follow the same per-passband conventions."""
+    times = linspace(-0.09, 0.09, 31)
+    n = times.size
+    ks = [0.05, 0.25]
+    flux = _two_passband_model(times).evaluate_brute(k=ks, ldc=[0.2, 0.1, 0.3, 0.2], res=150, **PV)
+    tm = GravityDarkenedModel(filters=BoxcarFilter('b', 600, 1000), model='blackbody', tmin=6000, tmax=9000)
+    tm.set_data(times)
+    for ipb, (k, ldc) in enumerate(zip(ks, ([0.2, 0.1], [0.3, 0.2]))):
+        assert (flux[ipb * n:(ipb + 1) * n] == tm.evaluate_brute(k=k, ldc=ldc, res=150, **PV)).all()

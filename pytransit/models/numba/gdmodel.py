@@ -398,41 +398,60 @@ def mean_luminosity_under_planet(x, y, mstar, rstar, ostar, tpole, gpole, f, sph
 
 
 @njit
-def calculate_luminosity_interpolation_table(res, k, xp, yp, sa, ca, c,
-                                             mstar, rstar, ostar, tpole, gpole, f, sphi, cphi, beta, ldc,
-                                             ftable, t0, dt, accurate_mu):
+def passband_luminosity_table(res, k, ipb, xp, yp, sa, ca, c,
+                              mstar, rstar, ostar, tpole, gpole, f, sphi, cphi, beta, ldc,
+                              ftable, t0, dt, accurate_mu):
+    """The mean stellar luminosity behind a planet of radius ratio `k` between the outer contacts, for one passband.
+
+    The table is zero if the planet never covers the star, which then contributes no occulted flux.
+    """
     t1 = find_contact_point(k, 1, c)
     t4 = find_contact_point(k, 4, c)
     times = linspace(t1, t4, res)
 
+    lt = zeros(res)
+    for i in range(res):
+        x, y = xy_taylor_st(times[i], sa, ca, c)
+        xs = x + k * xp
+        ys = y + k * yp
+        lt[i] = mean_luminosity_under_planet(xs, ys, mstar, rstar, ostar, tpole, gpole, f, sphi, cphi, beta, ldc,
+                                             ipb, ftable, t0, dt, accurate_mu)
+
+    i = 0
+    while i < res and isnan(lt[i]):
+        i += 1
+    if i == res:
+        lt[:] = 0.0
+        return times, lt
+
+    ifill = lt[i]
+    while i >= 0:
+        lt[i] = ifill
+        i -= 1
+
+    i = res - 1
+    while isnan(lt[i]):
+        i -= 1
+
+    ifill = lt[i]
+    while i < res:
+        lt[i] = ifill
+        i += 1
+
+    return times, lt
+
+
+@njit
+def calculate_luminosity_interpolation_table(res, k, xp, yp, sa, ca, c,
+                                             mstar, rstar, ostar, tpole, gpole, f, sphi, cphi, beta, ldc,
+                                             ftable, t0, dt, accurate_mu):
+    """The luminosity tables of all passbands for a single radius ratio `k`, on a shared time grid."""
     npb = ftable.shape[0]
+    times = zeros(res)
     lt = zeros((npb, res))
     for ipb in range(npb):
-        for i in range(lt.shape[1]):
-            x, y = xy_taylor_st(times[i], sa, ca, c)
-            xs = x + k * xp
-            ys = y + k * yp
-            lt[ipb, i] = mean_luminosity_under_planet(xs, ys, mstar, rstar, ostar, tpole, gpole, f, sphi, cphi, beta, ldc,
-                                                 ipb, ftable, t0, dt, accurate_mu)
-
-        i = 0
-        while isnan(lt[ipb, i]):
-            i += 1
-
-        ifill = lt[ipb, i]
-        while i >= 0:
-            lt[ipb, i] = ifill
-            i -= 1
-
-        i = lt.shape[1] - 1
-        while isnan(lt[ipb, i]):
-            i -= 1
-
-        ifill = lt[ipb, i]
-        while i < lt.shape[1]:
-            lt[ipb, i] = ifill
-            i += 1
-
+        times, lt[ipb] = passband_luminosity_table(res, k, ipb, xp, yp, sa, ca, c, mstar, rstar, ostar, tpole, gpole,
+                                                   f, sphi, cphi, beta, ldc, ftable, t0, dt, accurate_mu)
     return times, lt
 
 
@@ -545,10 +564,14 @@ def oblate_model_s(t, k, t0, p, a, aa, i, e, w, ldc,
 
     npt = t.size
     flux = zeros(npt)
-    tp, lp = calculate_luminosity_interpolation_table(tres, k[0], xp, yp, sa, ca, c,
-                                                      mstar, rstar, ostar, tpole, gpole, f,
-                                                      sphi, cphi, beta, ldc, ftable, teff0, dteff, accurate_mu)
-    dtp = tp[1] - tp[0]
+    # The luminosity behind the planet is tabulated per passband with the passband's own radius
+    # ratio, which sets both the planet's footprint and the table's time span.
+    tp = zeros((npb, tres))
+    lp = zeros((npb, tres))
+    for ipb in range(npb):
+        tp[ipb], lp[ipb] = passband_luminosity_table(tres, k[0] if k.size == 1 else k[ipb], ipb, xp, yp, sa, ca, c,
+                                                     mstar, rstar, ostar, tpole, gpole, f, sphi, cphi, beta, ldc,
+                                                     ftable, teff0, dteff, accurate_mu)
 
     ls = create_star_luminosity(ts.size, xs, ys, mstar, rstar, ostar, tpole, gpole,
                                 f, sphi, cphi, beta, ldc, ftable, teff0, dteff, accurate_mu)
@@ -579,7 +602,8 @@ def oblate_model_s(t, k, t0, p, a, aa, i, e, w, ldc,
                     time_offset = exptimes[ilc] * ((isample - 0.5) / nsamples[ilc] - 0.5)
 
                     to = tc + time_offset
-                    it = int(floor((to - tp[0]) / dtp))
+                    dtp = tp[ipb, 1] - tp[ipb, 0]
+                    it = int(floor((to - tp[ipb, 0]) / dtp))
                     if it < 0:
                         it = 0
                         at = 0.0
@@ -587,7 +611,7 @@ def oblate_model_s(t, k, t0, p, a, aa, i, e, w, ldc,
                         it = lp.shape[1] - 2
                         at = 1.0
                     else:
-                        at = (to - tp[it]) / dtp
+                        at = (to - tp[ipb, it]) / dtp
                     ml = (1.0 - at) * lp[ipb, it] + at * lp[ipb, it + 1]
 
                     x, y = xy_taylor_st(to, sa, ca, c)

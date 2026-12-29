@@ -444,6 +444,7 @@ class GravityDarkenedModel(TransitModel):
         for j in range(px.size):
             ilc = self.lcids[j]
             ipb = self.pbids[ilc]
-            m = ~((sx - px[j]) ** 2 + (sy - py[j]) ** 2 < k[0] ** 2).reshape((res, res))
+            _k = k[0] if k.size == 1 else k[ipb]
+            m = ~((sx - px[j]) ** 2 + (sy - py[j]) ** 2 < _k ** 2).reshape((res, res))
             rflux[j] = nansum(fstar[ipb] * m) / fnorm[ipb]
         return rflux
