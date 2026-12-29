@@ -21,7 +21,7 @@ from math import sqrt
 
 import pytest
 from astropy.utils.exceptions import AstropyDeprecationWarning
-from numpy import pi, linspace, array, isfinite, arccos
+from numpy import pi, linspace, array, isfinite, arccos, zeros, ones, concatenate
 from scipy.integrate import quad
 
 from pytransit import GravityDarkenedModel
@@ -117,3 +117,23 @@ def test_misaligned_transit_over_a_flattened_star_matches_brute_force():
     tm.set_data(linspace(-0.13, 0.13, 300))
     args = (0.1, 0.3, 0.6, 8500.0, 0.0, 0.22, [0.3, 0.2], 0.0, 3.0, 6.0, arccos(0.3 / 6.0), 0.5 * pi)
     assert abs(tm.evaluate(*args) - tm.evaluate_brute(*args, res=800)).max() < 6e-5
+
+
+def test_bounding_box_covers_the_largest_radius_ratio():
+    """A later passband with a larger radius ratio must not have its ingress and egress clipped.
+
+    The model approximates the mean stellar intensity behind the planet with the first passband's
+    radius ratio, so the second passband is compared against a single-passband model only for where
+    the transit starts and ends, not for its exact flux.
+    """
+    times = linspace(-0.2, 0.2, 4001)
+    n = times.size
+    pv = dict(PV, p=10.0, a=10.0)
+    filters = [BoxcarFilter('a', 600, 1000), BoxcarFilter('b', 600, 1000)]
+    tm = GravityDarkenedModel(filters=filters, model='blackbody', tmin=6000, tmax=9000)
+    tm.set_data(concatenate([times, times]), lcids=concatenate([zeros(n, int), ones(n, int)]), pbids=[0, 1])
+    flux = tm.evaluate(k=[0.05, 0.25], ldc=[[0.2, 0.1], [0.2, 0.1]], **pv)[n:]
+    t1 = GravityDarkenedModel(filters=filters[1], model='blackbody', tmin=6000, tmax=9000)
+    t1.set_data(times)
+    reference = t1.evaluate(k=0.25, ldc=[0.2, 0.1], **pv)
+    assert ((flux < 1.0) == (reference < 1.0)).all()

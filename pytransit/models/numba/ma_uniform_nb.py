@@ -84,8 +84,8 @@ def uniform_z_v(zs, k, zsign=1.0):
         # Ingress and egress
         # ------------------
         else:
-            kap1 = arccos(min((1.0 - k * k + z * z) / 2.0 / z, 1.0))
-            kap0 = arccos(min((k * k + z * z - 1.0) / 2.0 / k / z, 1.0))
+            kap1 = arccos(max(min((1.0 - k * k + z * z) / 2.0 / z, 1.0), -1.0))
+            kap0 = arccos(max(min((k * k + z * z - 1.0) / 2.0 / k / z, 1.0), -1.0))
             lambdae = k * k * kap0 + kap1
             lambdae = (lambdae - 0.5 * sqrt(max(4.0 * z * z - (1.0 + z * z - k * k) ** 2, 0.0))) / pi
             flux[i] = 1.0 - lambdae
@@ -115,8 +115,8 @@ def uniform_z_s(z, k, zsign):
     # Ingress and egress
     # ------------------
     else:
-        kap1 = arccos(min((1.0 - k * k + z * z) / 2.0 / z, 1.0))
-        kap0 = arccos(min((k * k + z * z - 1.0) / 2.0 / k / z, 1.0))
+        kap1 = arccos(max(min((1.0 - k * k + z * z) / 2.0 / z, 1.0), -1.0))
+        kap0 = arccos(max(min((k * k + z * z - 1.0) / 2.0 / k / z, 1.0), -1.0))
         lambdae = k * k * kap0 + kap1
         lambdae = (lambdae - 0.5 * sqrt(max(4.0 * z * z - (1.0 + z * z - k * k) ** 2, 0.0))) / pi
         flux = 1.0 - lambdae

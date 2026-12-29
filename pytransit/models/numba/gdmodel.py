@@ -22,6 +22,7 @@ from numpy import exp, pi, sqrt, zeros, sin, cos, nan, inf, linspace, meshgrid, 
 from meepmeep.backends.numba.point2d import solve2d, find_contact_point, bounding_box
 
 from ..roadrunner.ecintersection import ellipse_circle_intersection_area_exact
+from .ma_quadratic_nb import largest_radius_ratio
 
 d2sec = 24.*60.*60.
 
@@ -539,7 +540,7 @@ def oblate_model_s(t, k, t0, p, a, aa, i, e, w, ldc,
     ldc = atleast_2d(ldc)
 
     sa, ca = sin(aa), cos(aa)
-    bt1, bt4 = bounding_box(k[0], c)
+    bt1, bt4 = bounding_box(largest_radius_ratio(k), c)
     bt1 -= 0.025
     bt4 += 0.025
 

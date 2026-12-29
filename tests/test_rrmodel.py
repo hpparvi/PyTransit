@@ -15,7 +15,7 @@
 #  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import pytest
-from numpy import pi, linspace, array, abs, zeros, full, isfinite, allclose
+from numpy import pi, linspace, array, abs, zeros, ones, full, isfinite, allclose, concatenate
 
 from meepmeep.backends.numba.point2d import solve2d, pos_c
 
@@ -181,3 +181,25 @@ class TestRadiusRatioShapes:
         with pytest.raises(ValueError):
             self._population(linspace(0.08, 0.14, self.npv + 2))
 
+
+class TestPassbandDependentBoundingBox:
+    """The transit bounding box must cover the largest radius ratio, not only the first passband's.
+
+    With k = [0.05, 0.25], P = 3.5 d and a = 10, the second passband's contact points lie about
+    0.011 d outside the first passband's, more than the bounding box margin.
+    """
+    times = linspace(-0.1, 0.1, 2001)
+    pv = dict(t0=0.0, p=3.5, a=10.0, i=0.5 * pi)
+
+    @pytest.mark.parametrize('ks', [[0.05, 0.25], [0.25, 0.05]])
+    def test_passbands_match_single_passband_models(self, ks):
+        n = self.times.size
+        tm = RoadRunnerModel()
+        tm.set_data(concatenate([self.times, self.times]), lcids=concatenate([zeros(n, int), ones(n, int)]),
+                    pbids=[0, 1])
+        flux = tm.evaluate(k=array(ks), ldc=[0.4, 0.3, 0.4, 0.3], **self.pv)
+        for ipb in range(2):
+            t1 = RoadRunnerModel()
+            t1.set_data(self.times)
+            f1 = t1.evaluate(k=ks[ipb], ldc=[0.4, 0.3], **self.pv)
+            assert abs(flux[ipb * n:(ipb + 1) * n] - f1).max() < 1e-10

@@ -14,7 +14,7 @@
 #  You should have received a copy of the GNU General Public License
 #  along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-from numpy import array
+from numpy import array, isfinite, linspace, nextafter
 from numpy.testing import assert_almost_equal
 
 from pytransit.models.numba.ma_uniform_nb import uniform_z_s, uniform_z_v
@@ -80,3 +80,20 @@ class TestUniformModelNB:
         # Standard edge cases, secondary eclipse
         # --------------------------------------
         assert_almost_equal(uniform_z_v(-Z_EDGE, K, -1.0), F_EDGE)
+
+    def test_inner_contact_is_finite(self):
+        """Rounding at the inner contact point must not push the arccos arguments below -1."""
+        # A larger occulter at z = k - 1, where the star is just fully covered. The arccos is
+        # ill-conditioned next to its end points, which limits the accuracy here to ~1e-7.
+        for k in linspace(1.01, 5.0, 400):
+            assert_almost_equal(uniform_z_s(k - 1.0, k, 1.0), 0.0, decimal=6)
+            assert_almost_equal(uniform_z_v(array([k - 1.0]), k, 1.0)[0], 0.0, decimal=6)
+
+        # A few ulp outside the inner contact point z = 1 - k
+        for k in (0.9872657370734268, 0.99, 0.95, 0.8):
+            z = 1.0 - k
+            for _ in range(4):
+                z = nextafter(z, 2.0)
+                assert isfinite(uniform_z_s(z, k, 1.0))
+                assert isfinite(uniform_z_v(array([z]), k, 1.0)[0])
+                assert_almost_equal(uniform_z_s(z, k, 1.0), 1.0 - k * k)

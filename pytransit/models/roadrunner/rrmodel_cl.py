@@ -534,7 +534,7 @@ class RoadRunnerModelCL(OpenCLTransitModel):
         # The solvers and the expansion point placement stay on the host by MeepMeep's contract;
         # the device only evaluates the polynomial.
         orb = [ascontiguousarray(pvp[:, nk + j], float64) for j in range(1, 6)]
-        xyc, bbs = _expansion_arrays(valid, *orb, ascontiguousarray(ks[:, 0], float64),
+        xyc, bbs = _expansion_arrays(valid, *orb, ascontiguousarray(ks.max(1), float64),
                                      asarray(self.exptimes, dtype=float64))
 
         cl.enqueue_copy(self.queue, self._b_ks, ks)

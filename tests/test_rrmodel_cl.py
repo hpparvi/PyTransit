@@ -204,6 +204,18 @@ class TestFlux:
             f1 = tm1.evaluate(k[0, ipb], ldc[0, 2 * ipb:2 * ipb + 2], t0[0], p[0], a[0], i[0])
             assert npabs(fc[0, sl] - f1).max() < 3e-5
 
+    def test_bounding_box_covers_the_largest_radius_ratio(self, clenv):
+        """A later passband with a larger radius ratio must not have its ingress and egress clipped."""
+        ctx, queue = clenv
+        time = linspace(-0.1, 0.1, 2001)
+        n = time.size
+        tc = RoadRunnerModelCL('power-2', cl_ctx=ctx, cl_queue=queue)
+        tc.set_data(tile(time, 2), repeat([0, 1], n), [0, 1])
+        fc = tc.evaluate(array([0.05, 0.25]), [0.6, 0.5, 0.6, 0.5], 0.0, 3.5, 10.0, 0.5 * pi)
+        tm = RoadRunnerModel('power-2')
+        tm.set_data(time)
+        assert npabs(fc[n:] - tm.evaluate(0.25, [0.6, 0.5], 0.0, 3.5, 10.0, 0.5 * pi)).max() < 3e-5
+
     def test_shared_radius_ratio_population(self, clenv, time):
         ctx, queue = clenv
         lcids = repeat([0, 1], time.size // 2)
