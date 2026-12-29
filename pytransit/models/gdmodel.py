@@ -20,7 +20,7 @@ from astropy.constants import R_sun, M_sun
 from matplotlib.patches import Circle
 from matplotlib.pyplot import subplots, setp
 from numpy import linspace, sin, cos, array, ndarray, asarray, squeeze, cross, newaxis, pi, where, nan, full, degrees, \
-    zeros, polyfit, atleast_2d, atleast_1d, nansum, zeros_like
+    zeros, polyfit, atleast_1d, nansum, zeros_like
 from numpy.linalg import norm
 from scipy.interpolate import interp1d
 from scipy.spatial.transform import Rotation
@@ -214,7 +214,7 @@ class GravityDarkenedModel(TransitModel):
         else:
             fig, ax = None, ax
 
-        ldc = atleast_2d(ldc)
+        ldc = asarray(ldc, dtype=float).reshape((-1, 2))
         a = as_from_rhop(rho, p)
         inc = i_from_baew(b, a, e, w)
         mstar, ostar, gpole, f, _ = map_osm(rstar=self.rstar, dstar=rho, rperiod=rperiod, phi=0.0)
@@ -297,7 +297,8 @@ class GravityDarkenedModel(TransitModel):
         beta : float
             Gravity darkening exponent.
         ldc : array-like
-            Quadratic limb darkening coefficients, two per passband, as a 1D array or a list.
+            Quadratic limb darkening coefficients, two per passband, as a 1D array, a list, or an
+            [npb, 2] array.
         t0 : float
             Zero epoch.
         p : float
@@ -378,6 +379,7 @@ class GravityDarkenedModel(TransitModel):
             raise ValueError("Need to set the data before calling the transit model.")
         if ldc.size != 2*self.npb:
             raise ValueError("The quadratic model needs two limb darkening coefficients per passband")
+        ldc = ldc.reshape((self.npb, 2))
 
         mstar, ostar, gpole, f, feff = map_osm(self.rstar, rho, rperiod, phi)
         sphi, cphi = sin(phi), cos(phi)
@@ -423,7 +425,7 @@ class GravityDarkenedModel(TransitModel):
         """
         mstar, ostar, gpole, f, feff = map_osm(self.rstar, rho, rperiod, phi)
         sphi, cphi = sin(phi), cos(phi)
-        ldc = atleast_2d(ldc)
+        ldc = asarray(ldc, dtype=float).reshape((self.npb, 2))
         k = atleast_1d(k)
 
         st, sx, sy = create_star_xy(res)

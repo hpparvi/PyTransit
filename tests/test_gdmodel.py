@@ -21,7 +21,7 @@ from math import sqrt
 
 import pytest
 from astropy.utils.exceptions import AstropyDeprecationWarning
-from numpy import pi, linspace, array, isfinite, arccos
+from numpy import pi, linspace, array, isfinite, arccos, zeros, ones, concatenate
 from scipy.integrate import quad
 
 from pytransit import GravityDarkenedModel
@@ -117,3 +117,23 @@ def test_misaligned_transit_over_a_flattened_star_matches_brute_force():
     tm.set_data(linspace(-0.13, 0.13, 300))
     args = (0.1, 0.3, 0.6, 8500.0, 0.0, 0.22, [0.3, 0.2], 0.0, 3.0, 6.0, arccos(0.3 / 6.0), 0.5 * pi)
     assert abs(tm.evaluate(*args) - tm.evaluate_brute(*args, res=800)).max() < 6e-5
+
+
+def _two_passband_model(times):
+    """Two identical passbands, with the light curve evaluated once for each."""
+    n = times.size
+    filters = [BoxcarFilter('a', 600, 1000), BoxcarFilter('b', 600, 1000)]
+    tm = GravityDarkenedModel(filters=filters, model='blackbody', tmin=6000, tmax=9000)
+    tm.set_data(concatenate([times, times]), lcids=concatenate([zeros(n, int), ones(n, int)]), pbids=[0, 1])
+    return tm
+
+
+@pytest.mark.parametrize('ldc', [[0.2, 0.1, 0.2, 0.1], [[0.2, 0.1], [0.2, 0.1]]], ids=['1d', '2d'])
+def test_identical_passbands_give_identical_light_curves(model, ldc):
+    """The limb darkening coefficients are two per passband, also when given as a 1D array."""
+    n = TIMES.size
+    flux = _two_passband_model(TIMES).evaluate(k=[0.1, 0.1], ldc=ldc, **PV)
+    reference = model.evaluate(k=0.1, ldc=[0.2, 0.1], **PV)
+    assert (flux[:n] == reference).all()
+    assert (flux[n:] == reference).all()
+
